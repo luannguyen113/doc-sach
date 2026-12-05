@@ -948,7 +948,9 @@ export class Reader {
       const rect = this.stage.getBoundingClientRect();
       const cx = e.clientX - rect.left;
       const cy = e.clientY - rect.top;
-      if (now - lastTap < 300) {
+      // Sách chữ: không có chạm đúp phóng to (dùng nút kính lúp) nên chạm là xử lý ngay, không chờ 0,26 giây.
+      const instant = this.o.kind === 'text';
+      if (!instant && now - lastTap < 300) {
         clearTimeout(tapTimer);
         lastTap = 0;
         this.toggleZoom(cx, cy);
@@ -958,7 +960,7 @@ export class Reader {
       const px = e.clientX;
       const py = e.clientY;
       const tgt = e.target;
-      tapTimer = setTimeout(() => {
+      const doTap = () => {
         const hit = this.hitHighlight(px, py);
         if (hit) { this.o.onHighlightTap?.(hit); return; }
         const zone = cx / rect.width;
@@ -969,7 +971,8 @@ export class Reader {
         }
         else if (zone <= 0.3) this.left();
         else this.right();
-      }, 260);
+      };
+      if (instant) doTap(); else tapTimer = setTimeout(doTap, 260);
     }, sig);
 
     window.addEventListener('keydown', (e) => {

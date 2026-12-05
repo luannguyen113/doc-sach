@@ -68,11 +68,17 @@ const S = {
 async function boot() {
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-    // Có bản app mới: tự tải lại khi đang ở thư viện (không cắt ngang lúc đang đọc).
+    // updateViaCache 'none': luôn hỏi GitHub bản sw.js mới nhất, không dùng bản trình duyệt giữ tạm (~10 phút).
+    const regP = navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => null);
+    // Mở lại app (từ nền) cũng kiểm tra bản mới.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') regP.then((r) => r?.update()).catch(() => {});
+    });
+    // Có bản app mới: báo kèm nút "Tải lại" (không tự tải lại, không cắt ngang lúc đang đọc).
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController) return;
-      if (!S.reader) location.reload(); else S.pendingReload = true;
+      S.pendingReload = true;
+      if (!S.reader) notifyUpdate();
     });
   }
   const [settings, lib, progressEntries, sessions, local, articles] = await Promise.all([
@@ -112,6 +118,13 @@ async function boot() {
   await refresh();
 }
 
+// Báo có bản mới (mỗi lần mở app chỉ báo một lần); bỏ qua thì lần mở app sau tự dùng bản mới.
+function notifyUpdate() {
+  if (S.updateNotified) return;
+  S.updateNotified = true;
+  toast('Đã có bản mới của app', { label: 'Tải lại', fn: () => location.reload() });
+}
+
 async function refresh({ force = false } = {}) {
   if (netType() === 'offline') { runPolicy(); return; }
   const token = await auth.getToken();
@@ -134,6 +147,7 @@ async function refresh({ force = false } = {}) {
         S.books = res.books;
         S.scannedAt = res.scannedAt;
         await db.set('kv', 'library', { books: S.books, scannedAt: S.scannedAt });
+        cleanCovers().catch(() => {});
       }
     } catch (e) { handleErr(e); }
     S.scanning = false;
@@ -253,7 +267,34 @@ async function onDownloadsChanged() {
     if (st.status === 'done' && !S.local.has(id)) { S.local.add(id); downloads.delete(id); }
     if (st.status === 'auth') S.needAuth = true;
   }
-  if (S.reader) updateReaderStatus(); else renderView();
+  if (S.reader) updateReaderStatus();
+  else if (!patchDownloadBadges()) renderView();
+}
+
+// Đang tải offline: chỉ thay chữ "Đang tải x%" trên các thẻ sách thay vì vẽ lại cả màn (đỡ giật, không mất cú chạm).
+// Trạng thái đổi hẳn (xong, lỗi, chờ Wi-Fi…) thì trả về false để vẽ lại cả màn.
+function dlSignature() {
+  return S.books.map((b) => `${b.id}:${dlState(b).kind}`).join('|') + (S.needAuth ? '|auth' : '');
+}
+function patchDownloadBadges() {
+  const r = S.route || '#/';
+  if (!(r === '#/' || r === '#' || r === '')) return false;
+  const els = app.querySelectorAll('[data-dl]');
+  if (!els.length || S.dlSig !== dlSignature()) return false;
+  els.forEach((el) => {
+    const b = bookById(el.dataset.dl);
+    if (!b) return;
+    const html = offlineBadge(b, el.dataset.compact === '1');
+    if (el.innerHTML === html) return;
+    // Chỉ đổi dòng chữ trạng thái, giữ nguyên nút "Dừng" để cú chạm đang bấm không bị mất.
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    const ns = tpl.content.querySelector('.st');
+    const os = el.querySelector('.st');
+    if (ns && os && el.children.length === tpl.content.children.length) { if (os.textContent !== ns.textContent) os.textContent = ns.textContent; }
+    else el.innerHTML = html;
+  });
+  return true;
 }
 
 function onNet() {
@@ -405,6 +446,9 @@ function dlState(b) {
   return { kind: st.status, pct: b.size ? Math.floor(((st.received || 0) / b.size) * 100) : 0 };
 }
 
+// Khung bọc huy hiệu tải offline (để cập nhật % tại chỗ, xem patchDownloadBadges).
+const dlBadge = (b, compact) => `<span class="dl-slot" data-dl="${esc(b.id)}" data-compact="${compact ? 1 : 0}">${offlineBadge(b, compact)}</span>`;
+
 function offlineBadge(b, compact) {
   const d = dlState(b);
   const size = fmtMB(b.size);
@@ -488,7 +532,7 @@ function renderLibrary() {
           <strong class="t">${esc(displayTitle(cont))}</strong>
           <span class="muted sm tnum">${esc(progressText(cont))} · ${esc(cont.genre)}</span>
           ${bar(pct)}
-          <div class="row-end"><span class="badges">${offlineBadge(cont, true)}</span><a class="btn primary" href="#/read/${encodeURIComponent(cont.id)}">Đọc tiếp</a></div>
+          <div class="row-end"><span class="badges">${dlBadge(cont, true)}</span><a class="btn primary" href="#/read/${encodeURIComponent(cont.id)}">Đọc tiếp</a></div>
         </div></div></section>`;
   })() : '';
 
@@ -525,6 +569,7 @@ function renderLibrary() {
   const empty = !S.books.length && !activePaper(S.paper).length && !S.scanning && !S.libError && !S.needAuth
     ? `<div class="card empty"><p>Chưa có sách. Hãy chép file PDF, EPUB, MOBI hoặc PRC vào <strong>${esc(S.settings.rootFolder)}/&lt;Thể loại&gt;/</strong> trên Google Drive rồi kéo xuống để làm mới.</p><button type="button" class="btn" data-action="refresh">Quét lại</button></div>` : '';
 
+  S.dlSig = dlSignature();
   app.innerHTML = `
     <div class="page">
       <header class="top">
@@ -1138,7 +1183,7 @@ function openRatingDialog(target, { fromFinish = false, askLast = false } = {}) 
     dlg.remove();
     if (fromFinish && !settled && stage === 'rate') await markPending(target);
     await after();
-    if (S.pendingReload && !S.reader) setTimeout(() => location.reload(), 300);
+    if (S.pendingReload && !S.reader) setTimeout(notifyUpdate, 300);
   });
   draw();
   document.body.appendChild(dlg);
@@ -1163,7 +1208,7 @@ function seriesCard(g) {
       ${icon('chevron', 18)}
     </button>
     <div class="segs" style="grid-template-columns:repeat(${items.length},minmax(0,1fr))">${segs}</div>
-    ${current && !open ? `<div class="row-end"><span class="muted sm">Tiếp theo: Tập ${current.vol}</span><span class="badges">${offlineBadge(current, false)}</span><a class="btn ghost sm" href="#/read/${encodeURIComponent(current.id)}">Đọc</a></div>` : ''}
+    ${current && !open ? `<div class="row-end"><span class="muted sm">Tiếp theo: Tập ${current.vol}</span><span class="badges">${dlBadge(current, false)}</span><a class="btn ghost sm" href="#/read/${encodeURIComponent(current.id)}">Đọc</a></div>` : ''}
     ${open ? `<div class="vols">${items.map((i) => bookRow(i, true)).join('')}</div>${seriesRateRow('pdf', items[0].id, pdfTarget(items[0]).key)}` : ''}
   </div>`;
 }
@@ -1178,7 +1223,7 @@ function bookRow(b, inSeries) {
       <span class="muted sm tnum">${esc(progressText(b))} · ${fmtMB(b.size)}${isReflow(b) ? ` · ${fmtOf(b).toUpperCase()}` : ''}</span>
       ${p && !p.finished ? bar(pct) : ''}</span>
     </a>
-    <span class="badges">${inSeries ? '' : rateBadge('pdf', b.id, pdfTarget(b).key, Boolean(p?.finished))}${offlineBadge(b, false)}</span>
+    <span class="badges">${inSeries ? '' : rateBadge('pdf', b.id, pdfTarget(b).key, Boolean(p?.finished))}${dlBadge(b, false)}</span>
   </div>`;
 }
 
@@ -2117,6 +2162,18 @@ async function openEbook(b) {
   }
 }
 
+// Dọn ảnh bìa của sách không còn trong thư viện Drive (giữ bìa sách giấy). Chỉ chạy sau khi quét Drive thành công.
+async function cleanCovers() {
+  if (!S.books.length) return;
+  const keep = new Set([...S.books.map((b) => b.id), ...Object.keys(S.paper || {})]);
+  for (const id of await db.keys('covers')) {
+    if (keep.has(id)) continue;
+    await db.del('covers', id);
+    const url = S.covers.get(id);
+    if (url) { URL.revokeObjectURL(url); S.covers.delete(id); }
+  }
+}
+
 async function makeEbookCover(reader, id) {
   try {
     const blob = await reader.getCover();
@@ -2197,7 +2254,7 @@ function closeReader() {
   syncNow().catch(() => {});
   runPolicy();
   if (S.pendingRate) setTimeout(showPendingRate, 250); // về thư viện rồi mới hỏi đánh giá
-  else if (S.pendingReload) setTimeout(() => location.reload(), 300);
+  else if (S.pendingReload) setTimeout(notifyUpdate, 300);
 }
 
 // ---------------- Sự kiện ----------------

@@ -101,34 +101,39 @@ export async function fetchMedia(id, offset, signal) {
 // ---- appDataFolder: file JSON ẩn lưu tiến độ & phiên đọc ----
 const STATE_NAME = 'doc-sach-state.json';
 
-export async function readAppState() {
+// knownModified: thời điểm sửa file lần đồng bộ trước. Trùng thì không tải nội dung (unchanged: true).
+export async function readAppState(knownModified) {
   const files = await list(`name='${STATE_NAME}' and trashed=false`, 'id,name,modifiedTime', 'appDataFolder');
-  if (!files.length) return { fileId: null, data: null };
-  const res = await authFetch(`${API}/files/${files[0].id}?alt=media`);
+  if (!files.length) return { fileId: null, data: null, modifiedTime: null };
+  const f = files[0];
+  if (knownModified && f.modifiedTime === knownModified) return { fileId: f.id, data: null, unchanged: true, modifiedTime: f.modifiedTime };
+  const res = await authFetch(`${API}/files/${f.id}?alt=media`);
   let data = null;
   try { data = await res.json(); } catch { data = null; }
-  return { fileId: files[0].id, data };
+  return { fileId: f.id, data, modifiedTime: f.modifiedTime };
 }
 
 export async function writeAppState(fileId, data) {
   const body = JSON.stringify(data);
   if (fileId) {
-    await authFetch(`${UPLOAD}/files/${fileId}?uploadType=media`, {
+    const res = await authFetch(`${UPLOAD}/files/${fileId}?uploadType=media&fields=id,modifiedTime`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body,
     });
-    return fileId;
+    const j = await res.json().catch(() => ({}));
+    return { id: fileId, modifiedTime: j.modifiedTime || null };
   }
   const boundary = 'docsach' + Math.random().toString(36).slice(2);
   const meta = JSON.stringify({ name: STATE_NAME, parents: ['appDataFolder'], mimeType: 'application/json' });
   const multipart = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${boundary}--`;
-  const res = await authFetch(`${UPLOAD}/files?uploadType=multipart&fields=id`, {
+  const res = await authFetch(`${UPLOAD}/files?uploadType=multipart&fields=id,modifiedTime`, {
     method: 'POST',
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body: multipart,
   });
-  return (await res.json()).id;
+  const j = await res.json();
+  return { id: j.id, modifiedTime: j.modifiedTime || null };
 }
 
 // ---- File ảnh (bìa sách giấy) trong appDataFolder ----

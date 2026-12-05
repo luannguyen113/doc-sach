@@ -414,3 +414,6 @@ dialog.sheet { overflow-x: hidden; }
 /* Thông báo nổi lên trên thanh nghe để không che nút */
 body:has(.rd.tts-on) .toast { bottom: calc(160px + env(safe-area-inset-bottom)); }
 body:has(.rd.tts-on .rd-tts-rate:not([hidden])) .toast { bottom: calc(210px + env(safe-area-inset-bottom)); }
+/* v1.15.0 */
+.dl-slot { display: contents; }
+.rd.tts-on .rd-tts-btn { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }

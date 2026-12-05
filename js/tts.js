@@ -327,6 +327,7 @@ export class Listener {
     this.active = true;
     this.el.hidden = false;
     this.r.root.classList.add('tts-on');
+    this.r.root.querySelector('.rd-tts-btn')?.setAttribute('aria-pressed', 'true');
     this.renderBar();
     this.watch = setInterval(() => this.tickWatch(), 1500);
     await Promise.all([getVoices(), this.r.ttsPrepare?.()]);
@@ -373,6 +374,7 @@ export class Listener {
     this.el.hidden = true;
     this.ratePanel.hidden = true;
     this.r.root.classList.remove('tts-on');
+    this.r.root.querySelector('.rd-tts-btn')?.setAttribute('aria-pressed', 'false');
   }
 
   destroy() {

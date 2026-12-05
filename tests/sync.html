@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- Trang kiểm thử đồng bộ: js/drive.js và js/auth.js được thay bằng bản giả (xem run_all.py), IndexedDB là thật. -->
+<html lang="vi"><head><meta charset="utf-8"></head><body>
+<script type="module">
+import { syncNow } from '/js/sync.js';
+import { db } from '/js/db.js';
+window.syncNow = syncNow;
+window.db = db;
+window.ready = true;
+</script></body></html>

@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Trang kiểm thử: mở trình đọc PDF (?k=pdf) hoặc EPUB (?k=epub) với file mẫu, không cần đăng nhập Google. -->
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/css/app.css"></head><body><div id="app"><div class="reader-host"></div></div>
+<script type="module">
+const kind = new URLSearchParams(location.search).get('k');
+const host = document.querySelector('.reader-host');
+window.log = [];
+window.marks = [];
+const common = {
+  title: 'Thử', subtitle: 'x',
+  onPosition: (p) => log.push(['pos', p.page, p.finished]), onActivity() {}, onEnd: () => log.push(['end']),
+  onListen: (on) => log.push(['listen', on]), ttsRate: 1.2, onTtsRate: (v) => log.push(['rate', v]),
+  onSelection: (action, sel) => log.push(['sel', action, sel.text]),
+  bookmarks: () => marks,
+  addBookmark: async (rec) => { marks.push({ id: String(marks.length + 1), ...rec }); },
+  removeBookmarks: async (ids) => { window.marks = marks.filter((m) => !ids.includes(m.id)); },
+  highlightsFor: () => [], highlights: () => [],
+};
+if (kind === 'pdf') {
+  const { Reader } = await import('/js/reader.js');
+  const buf = await (await fetch('/tests/samples/book.pdf')).arrayBuffer();
+  const r = new Reader(host, { ...common, kind: 'text', dir: 'ltr', layout: 'single', coverAlone: true, startPage: 1 });
+  window.R = r;
+  await r.open({ length: buf.byteLength, read: async (s, e) => buf.slice(s, e), chunk: 65536 });
+} else {
+  const { EbookReader } = await import('/js/ebook.js');
+  const blob = await (await fetch('/tests/samples/book.epub')).blob();
+  const r = new EbookReader(host, { ...common });
+  window.R = r;
+  await r.open(new File([blob], 'book.epub'));
+}
+window.ready = true;
+</script></body></html>

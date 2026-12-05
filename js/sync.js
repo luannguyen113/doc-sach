@@ -22,6 +22,20 @@ function mergeMap(a = {}, b = {}) {
   return out;
 }
 
+// Số bản ghi từng loại: chỉ tăng (xoá là gắn cờ deleted), dùng để biết dữ liệu trên máy có bị mất không.
+function countsOf(x) {
+  return {
+    progress: Object.keys(x.progress || {}).length, prefs: Object.keys(x.prefs || {}).length,
+    articles: Object.keys(x.articles || {}).length, paper: Object.keys(x.paper || {}).length,
+    highlights: Object.keys(x.highlights || {}).length, ratings: Object.keys(x.ratings || {}).length,
+    bookmarks: Object.keys(x.bookmarks || {}).length, sessions: (x.sessions || []).length,
+  };
+}
+async function hashOf(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function sortKeys(o) {
   return Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
 }
@@ -37,7 +51,15 @@ export async function syncNow() {
     const localHl = await db.get('kv', 'highlights');
     const localRt = await db.get('kv', 'ratings');
     const localBm = await db.get('kv', 'bookmarks');
-    const remote = await readAppState();
+    // File trên Drive không đổi kể từ lần đồng bộ trước -> không tải về; dữ liệu trên máy đã chứa toàn bộ nội dung đó.
+    // Chốt an toàn: nếu số bản ghi trên máy ít hơn lần trước (dữ liệu máy bị xoá) thì vẫn tải đủ để không ghi đè mất dữ liệu.
+    const localCounts = countsOf({
+      progress: Object.fromEntries(localProgress), prefs: localPrefs, articles: localArticles, paper: localPaper,
+      highlights: localHl, ratings: localRt, bookmarks: localBm, sessions: localSessions,
+    });
+    const prevCounts = meta?.counts;
+    const intact = prevCounts && meta?.hash && Object.keys(prevCounts).every((k) => (localCounts[k] || 0) >= (prevCounts[k] || 0));
+    let remote = await readAppState(intact ? meta?.remoteModified : null);
     const r = remote.data || {};
     const progress = mergeMap(Object.fromEntries(localProgress), r.progress);
     const prefs = mergeMap(localPrefs || {}, r.prefs);
@@ -91,10 +113,16 @@ export async function syncNow() {
       sessions: [...(r.sessions || [])].sort((a, b) => a.start - b.start),
     };
     let fileId = remote.fileId;
-    if (!r.v || JSON.stringify(payload) !== JSON.stringify(remoteNorm)) {
-      fileId = await writeAppState(remote.fileId, payload);
+    let modifiedTime = remote.modifiedTime || null;
+    const json = JSON.stringify(payload);
+    const hash = await hashOf(json);
+    const changed = remote.unchanged ? hash !== meta.hash : (!r.v || json !== JSON.stringify(remoteNorm));
+    if (changed) {
+      const w = await writeAppState(remote.fileId, payload);
+      fileId = w.id;
+      modifiedTime = w.modifiedTime;
     }
-    await db.set('kv', 'syncMeta', { ...(meta || {}), fileId, at: Date.now() });
+    await db.set('kv', 'syncMeta', { ...(meta || {}), fileId, at: Date.now(), remoteModified: modifiedTime, hash, counts: countsOf(payload) });
     listeners.forEach((fn) => fn());
     return true;
   })();

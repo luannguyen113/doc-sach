@@ -53,6 +53,15 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Thống kê: thời gian nghe vẫn tính vào giờ đọc và streak; phiên đọc có thêm `listenSec`, màn Thống kê hiện thêm ô **giờ nghe sách** và tỷ lệ nghe/đọc.
 - Mã: `js/tts.js` (bộ điều khiển, tách câu, giọng đọc); phần lấy chữ/tô sáng/lật trang nằm trong `reader.js` và `ebook.js` (các hàm `tts*`).
 
+## Tối ưu sau review (v1.15.0)
+- **Chạm lật trang ngay** với PDF sách chữ (bỏ chạm đúp phóng to, vẫn có nút kính lúp); truyện tranh giữ chạm đúp.
+- **Bản mới:** luôn hỏi GitHub bản `sw.js` mới nhất (`updateViaCache: 'none'`), kiểm tra lại mỗi khi mở app từ nền; có bản mới thì báo kèm nút **Tải lại** (không tự tải lại).
+- **Thư viện khi đang tải offline:** chỉ cập nhật chữ "Đang tải x%" tại chỗ (khung `.dl-slot[data-dl]`), trạng thái đổi hẳn mới vẽ lại cả màn.
+- **Nút tai nghe** đổi màu khi đang nghe (`aria-pressed`).
+- **Đồng bộ:** nhớ `modifiedTime` của file trên Drive; không đổi thì không tải nội dung về, chỉ ghi lên khi dữ liệu trên máy đổi (so SHA-256). Chốt an toàn: số bản ghi trên máy ít hơn lần trước (dữ liệu máy bị xoá) thì tải đủ về rồi mới gộp.
+- **Ảnh bìa:** sau mỗi lần quét Drive, xoá ảnh bìa của sách không còn trong thư viện (giữ bìa sách giấy).
+- **Kiểm thử:** `python3 tests/run_all.py` (xem `tests/README.md`).
+
 ## Cấu trúc
 - `index.html`, `css/app.css`: giao diện.
 - `js/app.js`: thư viện, quy tắc tải theo mạng, phiên đọc, cài đặt.
@@ -66,6 +75,7 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - `js/storage.js`: lưu offline (OPFS) và hàng đợi tải.
 - `js/drive.js`, `js/auth.js`, `js/sync.js`: Google Drive, đăng nhập, đồng bộ.
 - `sw.js`: service worker để app mở được khi offline.
+- `tests/`: bộ kiểm thử tự động (Playwright).
 - `vendor/pdfjs`: pdf.js 6.5.438 (Apache-2.0, xem `vendor/pdfjs/LICENSE`).
 - `vendor/foliate`: foliate-js (MIT, xem `vendor/foliate/LICENSE` và `VERSION.txt`), chỉ gồm các file cần cho EPUB/MOBI.
 

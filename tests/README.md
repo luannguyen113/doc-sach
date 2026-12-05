@@ -1,0 +1,24 @@
+# Kiểm thử tự động
+
+Chạy trước mỗi lần đẩy code để chắc tính năng cũ không bị hỏng:
+
+```
+python3 tests/run_all.py
+```
+
+Cần Python 3, Playwright (`pip install playwright`) và Google Chrome hoặc Chromium. Không cần đăng nhập Google.
+
+## Bộ test gồm
+| Phần | Kiểm tra |
+|---|---|
+| PDF | dấu trang, chạm cạnh lật trang ngay, highlight, nghe sách (bỏ số trang/tiêu đề, ghép câu qua trang, tự lật, tốc độ, tiến/lùi câu, chạm câu, nút Nghe trên thanh chọn chữ, hẹn giờ), ẩn nút nghe ở chế độ truyện tranh |
+| EPUB | nghe sách (tách câu, sang chương, chạm câu, nút Nghe, hẹn "hết chương"), highlight, dấu trang |
+| Cài đặt | danh sách giọng đọc, nghe thử |
+| Thư viện | thẻ sách có khung cập nhật % tải tại chỗ |
+| Đồng bộ | lần đầu tạo file, không đổi thì không tải/ghi, sửa trên máy thì chỉ ghi, máy khác sửa thì tải về gộp, dữ liệu máy bị xoá thì không ghi đè mất dữ liệu |
+
+## File
+- `harness.html`: mở trình đọc PDF/EPUB với file mẫu trong `samples/`.
+- `sync.html`, `fake_drive.js`: kiểm thử đồng bộ với Google Drive giả.
+- `fake_speech.js`: giọng đọc giả (Chrome không giao diện không có giọng thật).
+- `samples/book.pdf` (3 trang, có tiêu đề đầu trang, số trang, một câu vắt qua trang) và `samples/book.epub` (2 chương).
