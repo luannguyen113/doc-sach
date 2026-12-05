@@ -1,5 +1,6 @@
 // Màn Thống kê (P2): số liệu theo kỳ, so với cùng kỳ, heatmap 16 tuần, theo thể loại, theo bộ/cuốn, bài viết.
 // Chỉ tính phiên đọc hợp lệ (≥ 1 phút). Bài viết không tính vào streak.
+// Nghe sách (listenSec trong phiên) đã nằm trong giờ đọc và streak; chỉ hiện thêm phần nghe riêng.
 import { CONFIG } from './config.js';
 import { esc, dayKey, fmtTime } from './ui.js';
 
@@ -30,7 +31,8 @@ const inRange = (t, a, b) => t >= a && t < b;
 function sumWindow(sessions, a, b) {
   const list = sessions.filter((s) => inRange(s.start, a, b));
   const sec = list.reduce((x, s) => x + s.activeSec, 0);
-  return { list, minutes: sec / 60, count: list.length, pages: list.reduce((x, s) => x + (s.pages || 0), 0) };
+  const listen = list.reduce((x, s) => x + Math.min(s.listenSec || 0, s.activeSec), 0);
+  return { list, minutes: sec / 60, listenMin: listen / 60, count: list.length, pages: list.reduce((x, s) => x + (s.pages || 0), 0) };
 }
 
 export function computeStats({ sessions, progress, books, articles, paper = {}, period, now = new Date() }) {
@@ -157,6 +159,10 @@ export function renderStatsHtml(st, { readingRows }) {
   const avg = st.cur.count ? Math.round(st.cur.minutes / st.cur.count) : 0;
   const durUnit = (m) => { const x = fmtDuration(m); return `${x.num} ${x.unit}`; };
   const timeLine = compare(st.cur.minutes, st.prev.minutes, durUnit, P.prev);
+  const lis = fmtDuration(st.cur.listenMin);
+  const lisShare = st.cur.minutes ? Math.round((st.cur.listenMin / st.cur.minutes) * 100) : 0;
+  const listenLine = st.cur.listenMin >= 1
+    ? `Nghe chiếm ${lisShare}% giờ đọc -> ${lisShare > 50 ? 'kỳ này nghe nhiều hơn đọc bằng mắt' : 'đọc bằng mắt vẫn là chính'}.` : '';
 
   const totalMin = st.genreList.reduce((a, g) => a + g.minutes, 0) || 1;
   const top = st.genreList[0];
@@ -199,12 +205,14 @@ export function renderStatsHtml(st, { readingRows }) {
       <section class="kpis" aria-label="Chỉ số chính">
         <div class="card kpi"><span class="big tnum">${st.streak}</span><span class="muted xs">ngày streak · dài nhất ${st.longest}</span></div>
         <div class="card kpi"><span class="big tnum">${dur.num}</span><span class="muted xs">${dur.unit} đọc · ${P.label.toLowerCase()}</span></div>
+        ${st.cur.listenMin >= 1 || st.prev.listenMin >= 1 ? `<div class="card kpi"><span class="big tnum">${lis.num}</span><span class="muted xs">${lis.unit} nghe sách · đã gồm trong giờ đọc</span></div>` : ''}
         <div class="card kpi"><span class="big tnum">${st.cur.count}</span><span class="muted xs">phiên · TB ${avg} phút</span></div>
         <div class="card kpi"><span class="big tnum">${st.completed}</span><span class="muted xs">tập/cuốn hoàn thành</span></div>
         <div class="card kpi"><span class="big tnum">${st.arts}</span><span class="muted xs">bài viết đã đọc</span></div>
         ${st.pods ? `<div class="card kpi"><span class="big tnum">${st.pods}</span><span class="muted xs">tập podcast · ${podDur}</span></div>` : ''}
       </section>
       ${timeLine ? `<p class="read">${timeLine}</p>` : ''}
+      ${listenLine ? `<p class="read">${listenLine}</p>` : ''}
 
       <section class="card" aria-label="Heatmap">
         <div class="sec-head"><h2 class="h3">Phút đọc mỗi ngày · 16 tuần</h2>

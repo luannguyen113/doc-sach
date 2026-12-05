@@ -42,6 +42,16 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - **Dấu trang** cho cả PDF và sách dàn chữ: nút dấu trang trên thanh trên cùng (tô đầy = chỗ đang xem đã có dấu trang, bấm lại để bỏ). Danh sách: sách dàn chữ ở hộp **Mục lục → tab Dấu trang**; PDF ở **⋯ → Dấu trang…**. Lưu ở `js/bookmarks.js`, đồng bộ chung file ẩn trên Drive.
 - **Nền**: Theo máy / Sáng / Tối, chọn trong Cài đặt hoặc bảng tuỳ chọn khi đọc. Lưu riêng từng máy (`js/theme.js`, chạy trước app để không nháy màu). Nền tối: trang PDF sách chữ đảo màu, truyện tranh giữ nguyên.
 
+## Nghe sách (v1.14.0)
+- Nút **tai nghe** trên thanh trên cùng (PDF chế độ Sách chữ và EPUB/MOBI; truyện tranh không có). App đọc to bằng giọng có sẵn của máy (Web Speech API), hết trang/chương tự lật và đọc tiếp; câu đang đọc được tô xanh.
+- Thanh nghe ở đáy: **Lùi 1 câu · Phát/Dừng · Tiến 1 câu · Tốc độ (0,5×–2×, bước 0,1) · Hẹn giờ tắt (15/30/60 phút, hết chương) · Tắt**. Đổi tốc độ thì đọc lại câu đang đọc với tốc độ mới; tốc độ nhớ theo lần trước và đồng bộ giữa các máy (pref `ttsRate`).
+- Bắt đầu từ đầu phần đang hiện. Đang nghe mà chạm vào một câu khác ở giữa trang thì đọc từ câu đó; chạm cạnh trái/phải vẫn lật trang, lật tay thì đọc lại từ đầu trang mới.
+- PDF: bỏ số trang và tiêu đề lặp ở mép trên/dưới trang (mức cố gắng: dòng trong 8% mép trang, là số trang hoặc ngắn và cách xa thân bài; PDF có gắn nhãn Artifact thì bỏ theo nhãn). Câu bị cắt ở cuối trang được ghép với đầu trang sau. Hết chương theo mục lục PDF; PDF không có mục lục thì không hẹn được theo chương.
+- Giọng: tự chọn theo ngôn ngữ của trang (có dấu tiếng Việt → giọng Việt, còn lại → giọng Anh; EPUB ưu tiên ngôn ngữ ghi trong sách). Chọn giọng ở **Cài đặt → Nghe sách**, lưu riêng từng máy (localStorage).
+- Màn hình phải bật: app giữ màn hình không tự tắt khi nghe; tắt màn hình hoặc chuyển app thì tự tạm dừng (giới hạn của trình duyệt).
+- Thống kê: thời gian nghe vẫn tính vào giờ đọc và streak; phiên đọc có thêm `listenSec`, màn Thống kê hiện thêm ô **giờ nghe sách** và tỷ lệ nghe/đọc.
+- Mã: `js/tts.js` (bộ điều khiển, tách câu, giọng đọc); phần lấy chữ/tô sáng/lật trang nằm trong `reader.js` và `ebook.js` (các hàm `tts*`).
+
 ## Cấu trúc
 - `index.html`, `css/app.css`: giao diện.
 - `js/app.js`: thư viện, quy tắc tải theo mạng, phiên đọc, cài đặt.
@@ -49,6 +59,7 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - `js/reader.js`: trình đọc PDF (pdf.js, đọc từng phần qua range request, lớp chữ để chọn chữ, vẽ highlight).
 - `js/bookmarks.js`: dấu trang.
 - `js/theme.js`: nền sáng/tối.
+- `js/tts.js`: nghe sách (đọc to, tốc độ, hẹn giờ).
 - `js/highlights.js`: lưu highlight (đồng bộ chung file ẩn trên Drive).
 - `js/ratings.js`: điểm và nhận xét khi đọc xong (đồng bộ chung file ẩn trên Drive).
 - `js/storage.js`: lưu offline (OPFS) và hàng đợi tải.

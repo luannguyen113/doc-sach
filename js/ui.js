@@ -30,6 +30,13 @@ const P = {
   toc: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   bookmark: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
   font: '<path d="M3 19l5-14 5 14"/><path d="M5 14h6"/><path d="M15 19v-5.5a3 3 0 016 0V19"/><path d="M15 16h6"/>',
+  headphones: '<path d="M4 15v-3a8 8 0 0116 0v3"/><path d="M4 15a2 2 0 012-2h1v7H6a2 2 0 01-2-2z"/><path d="M20 15a2 2 0 00-2-2h-1v7h1a2 2 0 002-2z"/>',
+  play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
+  pause: '<path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z" fill="currentColor"/>',
+  skipback: '<path d="M6 5v14"/><path d="M19 5l-10 7 10 7z"/>',
+  skipfwd: '<path d="M18 5v14"/><path d="M5 5l10 7-10 7z"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 2h6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 
 export function icon(name, size = 22) {

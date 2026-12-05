@@ -6,6 +6,7 @@
 import '../vendor/foliate/view.js';
 import { Overlayer } from '../vendor/foliate/overlayer.js';
 import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml } from './ui.js';
+import { Listener, buildDomChunk } from './tts.js';
 
 export const REFLOW_FORMATS = ['epub', 'mobi', 'prc', 'azw3', 'azw'];
 export const REFLOW_DEFAULT = { size: 100, font: 'serif', spacing: 'normal', flow: 'paginated' };
@@ -45,6 +46,7 @@ function contentCss(st, c) {
     img, svg, video { max-width: 100% !important; height: auto; }
     pre { white-space: pre-wrap !important; }
     ::selection { background: rgb(250 204 21 / .45); }
+    ::highlight(tts) { background-color: ${c.dark ? 'rgb(147 180 247 / .32)' : 'rgb(37 99 235 / .22)'}; }
     aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
   `;
 }
@@ -84,7 +86,8 @@ export class EbookReader {
   /**
    * o: { title, subtitle, style, startCfi, startFraction, onPosition(pos), onActivity(), onStyleChange(style), onEnd(),
    *      highlights() -> [{ id, cfi }], onSelection(action, { page, text, cfi, rects }), onHighlightTap(id),
-   *      bookmarks() -> [{ id, page, cfi, label, excerpt }], addBookmark(rec), removeBookmarks(ids) }
+   *      bookmarks() -> [{ id, page, cfi, label, excerpt }], addBookmark(rec), removeBookmarks(ids),
+   *      ttsRate, onTtsRate(v), onListen(on) }
    * pos: { page, last, total, finished, cfi, fraction }
    */
   constructor(host, o) {
@@ -105,6 +108,7 @@ export class EbookReader {
           <header class="rd-top">
             <a class="icon-btn" href="#/" aria-label="Về thư viện">${icon('back')}</a>
             <div class="rd-title"><strong>${esc(this.o.title)}</strong><span class="rd-sub">${esc(this.o.subtitle || '')}</span></div>
+            <button type="button" class="icon-btn rd-tts-btn" aria-label="Nghe sách">${icon('headphones')}</button>
             <button type="button" class="icon-btn rd-bm" aria-label="Dấu trang" aria-pressed="false">${icon('bookmark')}</button>
             <button type="button" class="icon-btn eb-toc-btn" aria-label="Mục lục và dấu trang">${icon('toc')}</button>
             <button type="button" class="icon-btn rd-more" aria-label="Chữ & kiểu đọc" aria-expanded="false">${icon('font')}</button>
@@ -295,6 +299,12 @@ export class EbookReader {
       }
     });
     view.addEventListener('relocate', (e) => this.onRelocate(e.detail));
+    // Nghe sách: người dùng tự lật trang / nhảy chương thì đọc lại từ đầu phần mới.
+    // Lật do chính chức năng nghe (ttsMoving) hoặc do đổi cỡ chữ/xoay màn ('anchor') thì bỏ qua.
+    view.renderer?.addEventListener('relocate', (e) => {
+      if (!this.tts?.active || this.ttsMoving) return;
+      if (['page', 'snap', 'scroll', 'navigation'].includes(e.detail?.reason)) this.tts.viewChanged();
+    });
     view.addEventListener('load', (e) => this.onDocLoad(e.detail.doc, e.detail.index));
     // Highlight: mỗi khi một chương được dựng thì vẽ lại các highlight của sách; chạm vào highlight để sửa.
     view.addEventListener('create-overlay', () => {
@@ -399,6 +409,86 @@ export class EbookReader {
   left() { this.hideChrome(); return this.book?.dir === 'rtl' ? this.next() : this.prev(); }
   right() { this.hideChrome(); return this.book?.dir === 'rtl' ? this.prev() : this.next(); }
 
+  // ---------- Nghe sách ----------
+  openListen() {
+    if (!this.view) return;
+    this.tts ||= new Listener(this, {
+      rate: this.o.ttsRate,
+      onRate: (v) => { this.o.ttsRate = v; this.o.onTtsRate?.(v); },
+      onListen: (on) => this.o.onListen?.(on),
+      onActivity: () => this.o.onActivity?.(),
+      onEnd: () => this.o.onEnd?.(),
+    });
+    this.hideChrome();
+    this.tts.open();
+  }
+
+  bookLang() {
+    const l = this.book?.metadata?.language;
+    const s = String(Array.isArray(l) ? l[0] : l || '').toLowerCase();
+    return s.startsWith('vi') ? 'vi' : s.startsWith('en') ? 'en' : undefined;
+  }
+
+  ttsContents() { return this.view?.renderer?.getContents?.()?.[0] || null; }
+
+  // Đoạn đọc = chương đang mở (một file HTML trong sách), từ đầu vùng đang hiện ('view') hoặc từ đầu chương ('start').
+  async ttsChunk(mode) {
+    const c = this.ttsContents();
+    if (!c?.doc) return null;
+    const range = mode === 'view' ? this.view.lastLocation?.range : null;
+    return buildDomChunk(c.doc, range, this.bookLang());
+  }
+
+  // Sang chương sau. Hết sách thì trả về false.
+  async ttsAdvance() {
+    const r = this.view?.renderer;
+    if (!r || this.closed) return false;
+    const before = this.ttsContents()?.index;
+    this.ttsMoving = true;
+    try { await r.nextSection(); } catch { /* bỏ qua */ } finally { this.ttsMoving = false; }
+    const after = this.ttsContents()?.index;
+    return !this.closed && after != null && after !== before;
+  }
+
+  ttsInView(range) {
+    const rect = [...(range.getClientRects?.() || [])].find((x) => x.width > 0 && x.height > 0);
+    const fr = range.startContainer?.ownerDocument?.defaultView?.frameElement?.getBoundingClientRect();
+    if (!rect || !fr) return true;
+    const sr = this.stage.getBoundingClientRect();
+    const x = fr.left + rect.left + 1;
+    const y = fr.top + rect.top + 1;
+    const yEnd = fr.top + rect.bottom - 1;
+    return x >= sr.left && x <= sr.right && y >= sr.top && yEnd <= sr.bottom;
+  }
+
+  ttsShow(s) {
+    const range = s?.range;
+    if (!range) { this.ttsClear(); return; }
+    const win = range.startContainer?.ownerDocument?.defaultView;
+    try { if (win?.CSS?.highlights && win.Highlight) win.CSS.highlights.set('tts', new win.Highlight(range)); } catch { /* trình duyệt cũ */ }
+    if (this.ttsInView(range)) return;
+    // Câu đang đọc nằm ở trang sau: lật tới (đánh dấu để không bị coi là người dùng tự lật).
+    this.ttsMoving = true;
+    Promise.resolve(this.view.renderer.scrollToAnchor(range)).catch(() => {}).finally(() => { this.ttsMoving = false; });
+  }
+
+  ttsClear() {
+    try { this.ttsContents()?.doc?.defaultView?.CSS?.highlights?.delete('tts'); } catch { /* bỏ qua */ }
+  }
+
+  ttsChapterKey() {
+    const t = this.view?.lastLocation?.tocItem;
+    return t?.href || t?.label || `#${this.ttsContents()?.index ?? 0}`;
+  }
+
+  ttsHit(t, chunk) {
+    const cr = t?.doc?.caretRangeFromPoint?.(t.x, t.y);
+    if (!cr || !chunk?.sentences) return -1;
+    return chunk.sentences.findIndex((s) => {
+      try { return s.range && s.range.startContainer.ownerDocument === t.doc && s.range.isPointInRange(cr.startContainer, cr.startOffset); } catch { return false; }
+    });
+  }
+
   // ---------- Mục lục & Dấu trang ----------
   openToc(tab = 'toc') {
     document.querySelector('dialog.eb-toc')?.remove();
@@ -471,6 +561,7 @@ export class EbookReader {
       if (this.sel) { this.hideSelBar(); return; }
       const fr = doc.defaultView?.frameElement;
       const x = (fr ? fr.getBoundingClientRect().left : 0) + e.clientX;
+      const tap = { doc, x: e.clientX, y: e.clientY };
       // Chờ một nhịp: nếu chạm trúng highlight thì mở hộp sửa highlight, không lật trang.
       setTimeout(() => {
         if (Date.now() < (this.tapBlockUntil || 0)) return;
@@ -478,6 +569,8 @@ export class EbookReader {
         const zone = (x - r.left) / Math.max(1, r.width);
         this.o.onActivity?.();
         if (this.st.flow === 'scrolled' || (zone > 0.3 && zone < 0.7)) {
+          // Đang nghe: chạm vào một câu khác = đọc từ câu đó.
+          if (this.tts?.tapTarget(tap)) return;
           if (this.root.classList.contains('immersive')) this.showChrome(); else this.hideChrome();
         } else if (zone <= 0.3) this.left();
         else this.right();
@@ -502,6 +595,7 @@ export class EbookReader {
     this.root.querySelector('.rd-right').addEventListener('click', () => this.right(), sig);
     this.root.querySelector('.eb-toc-btn').addEventListener('click', () => this.openToc(), sig);
     this.btnBm.addEventListener('click', () => this.toggleBookmark(), sig);
+    this.root.querySelector('.rd-tts-btn').addEventListener('click', () => this.openListen(), sig);
     const keep = (e) => { this.selBarBusy = true; clearTimeout(this.selHideTimer); e.preventDefault(); };
     this.selBar.addEventListener('pointerdown', keep, sig);
     this.selBar.addEventListener('mousedown', (e) => e.preventDefault(), sig);
@@ -552,6 +646,7 @@ export class EbookReader {
 
   close() {
     this.closed = true;
+    this.tts?.destroy();
     clearTimeout(this.hideTimer);
     document.querySelector('dialog.eb-toc')?.remove();
     this.ac?.abort();

@@ -2,6 +2,7 @@
 // Mỗi trang = khung .rd-pg gồm: ảnh trang (canvas) + lớp highlight + lớp chữ trong suốt (để chọn chữ, highlight, tìm Google).
 import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
 import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml } from './ui.js';
+import { Listener, splitSentences, detectLang } from './tts.js';
 
 const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.mjs';
@@ -43,7 +44,8 @@ export class Reader {
    * o: { title, subtitle, kind: 'manga'|'text', dir: 'rtl'|'ltr', layout: 'auto'|'single'|'double',
    *      coverAlone: bool, startPage, onPosition(pos), onActivity(), onPrefChange(key, value),
    *      highlightsFor(page) -> [{ id, rects }], onSelection(action, { page, text, rects }), onHighlightTap(id), flashId,
-   *      bookmarks() -> [{ id, page, label }], addBookmark({ page, fraction, label }), removeBookmarks(ids) }
+   *      bookmarks() -> [{ id, page, label }], addBookmark({ page, fraction, label }), removeBookmarks(ids),
+   *      ttsRate, onTtsRate(v), onListen(on) }
    */
   constructor(host, o) {
     this.host = host;
@@ -70,6 +72,7 @@ export class Reader {
           <a class="icon-btn" href="#/" aria-label="Về thư viện">${icon('back')}</a>
           <div class="rd-title"><strong>${esc(o.title)}</strong><span class="rd-sub">${esc(o.subtitle || '')}</span></div>
           <button type="button" class="chip rd-dir" aria-label="Đổi hướng lật"></button>
+          <button type="button" class="icon-btn rd-tts-btn" aria-label="Nghe sách">${icon('headphones')}</button>
           <button type="button" class="icon-btn rd-bm" aria-label="Dấu trang" aria-pressed="false">${icon('bookmark')}</button>
           <button type="button" class="icon-btn rd-zoom" aria-label="Phóng to">${icon('zoom')}</button>
           <button type="button" class="icon-btn rd-more" aria-label="Tuỳ chọn đọc" aria-expanded="false">${icon('more')}</button>
@@ -131,6 +134,7 @@ export class Reader {
     this.coverBox = $('.rd-cover');
     this.selBar = $('.rd-selbar');
     this.btnBm = $('.rd-bm');
+    this.btnTts = $('.rd-tts-btn');
     this.applyChrome();
   }
 
@@ -140,6 +144,7 @@ export class Reader {
     this.root.dataset.dir = o.dir;
     const rtl = o.dir === 'rtl';
     this.btnDir.hidden = o.kind !== 'manga';
+    this.btnTts.hidden = o.kind === 'manga'; // nghe sách chỉ cho sách chữ
     this.btnDir.textContent = rtl ? 'Lật phải → trái' : 'Lật trái → phải';
     this.btnLeft.innerHTML = rtl ? `${icon('back')}<span>Trang sau</span>` : `${icon('back')}<span>Trang trước</span>`;
     this.btnRight.innerHTML = rtl ? `<span>Trang trước</span>${icon('next')}` : `<span>Trang sau</span>${icon('next')}`;
@@ -354,6 +359,9 @@ export class Reader {
       const tl = new pdfjs.TextLayer({ textContentSource: tc, container: div, viewport: pg.getViewport({ scale }) });
       await tl.render();
       w.appendChild(div);
+      // Cho nghe sách: textDivs khớp 1-1 với các mục có chữ (str) của textContent.
+      w.tlo = tl;
+      w.eol = tc.items.filter((it) => it.str !== undefined).map((it) => Boolean(it.hasEOL));
     })().catch(() => { w.tl = null; });
     return w.tl;
   }
@@ -591,6 +599,178 @@ export class Reader {
     input.focus();
   }
 
+  // ---------- Nghe sách ----------
+  openListen() {
+    if (!this.pdf) return;
+    this.tts ||= new Listener(this, {
+      rate: this.o.ttsRate,
+      onRate: (v) => { this.o.ttsRate = v; this.o.onTtsRate?.(v); },
+      onListen: (on) => this.o.onListen?.(on),
+      onActivity: () => this.o.onActivity?.(),
+      onEnd: () => this.o.onEnd?.(),
+    });
+    this.hideChrome();
+    this.tts.open();
+  }
+
+  // Mục lục PDF -> các trang bắt đầu chương (cho hẹn giờ "hết chương"). Mục lục cấp 1 quá ít thì lấy thêm cấp 2.
+  async ttsPrepare() {
+    if (this.chapterPages !== undefined) return;
+    this.chapterPages = null;
+    try {
+      const ol = await this.pdf.getOutline();
+      if (!ol?.length) return;
+      const pageOf = async (it) => {
+        try {
+          let d = it.dest;
+          if (typeof d === 'string') d = await this.pdf.getDestination(d);
+          if (!Array.isArray(d) || d[0] == null) return null;
+          return (typeof d[0] === 'number' ? d[0] : await this.pdf.getPageIndex(d[0])) + 1;
+        } catch { return null; }
+      };
+      const items = ol.length >= 3 ? ol : ol.flatMap((it) => [it, ...(it.items || [])]);
+      const pages = new Set();
+      for (const it of items) { const p = await pageOf(it); if (p) pages.add(p); }
+      if (pages.size) this.chapterPages = [...pages].sort((a, b) => a - b);
+    } catch { /* PDF không có mục lục */ }
+  }
+
+  ttsChapterKey() {
+    const ps = this.chapterPages;
+    if (!ps) return null;
+    let k = 0;
+    for (const p of ps) if (p <= this.page) k = p;
+    return k;
+  }
+
+  // Các mục chữ cần bỏ khi đọc: số trang, tiêu đề lặp lại ở mép trên/dưới trang (làm ở mức cố gắng).
+  // Bỏ khi dòng nằm trong 8% mép trên/dưới và: là số trang, hoặc ngắn và cách xa phần thân bài.
+  headerFooterSkip(w, divs, strs) {
+    const skip = new Set();
+    const pr = w.getBoundingClientRect();
+    if (!pr.height) return skip;
+    const items = [];
+    divs.forEach((d, i) => {
+      if (!strs[i] || !strs[i].trim()) return;
+      if (d.closest('.markedContent[aria-hidden="true"]')) { skip.add(i); return; } // PDF có gắn nhãn "Artifact"
+      const r = d.getBoundingClientRect();
+      if (!r.height) return;
+      items.push({ i, top: (r.top - pr.top) / pr.height, bottom: (r.bottom - pr.top) / pr.height, h: r.height / pr.height });
+    });
+    if (items.length < 4) return skip;
+    const band = 0.08;
+    const isTop = (x) => (x.top + x.bottom) / 2 < band;
+    const isBot = (x) => (x.top + x.bottom) / 2 > 1 - band;
+    const body = items.filter((x) => !isTop(x) && !isBot(x));
+    if (!body.length) return skip;
+    const bodyTop = Math.min(...body.map((x) => x.top));
+    const bodyBottom = Math.max(...body.map((x) => x.bottom));
+    const lineH = body.reduce((a, x) => a + x.h, 0) / body.length;
+    const lines = (list) => {
+      const out = [];
+      for (const x of list) {
+        const ln = out.find((l) => Math.abs(l.mid - (x.top + x.bottom) / 2) < x.h * 0.6);
+        if (ln) { ln.items.push(x); ln.top = Math.min(ln.top, x.top); ln.bottom = Math.max(ln.bottom, x.bottom); }
+        else out.push({ items: [x], top: x.top, bottom: x.bottom, mid: (x.top + x.bottom) / 2 });
+      }
+      return out;
+    };
+    const pageNo = /^[\s\-–—|·•]*((trang|page|p\.)\s*)?([0-9]{1,4}|[ivxlcdm]{1,7})([\s\-–—|·•/]+[0-9]{0,4})?[\s\-–—|·•]*$/i;
+    const judge = (ln, gap) => {
+      const t = ln.items.sort((a, b) => a.i - b.i).map((x) => strs[x.i]).join(' ').trim();
+      if (pageNo.test(t) || (t.length <= 60 && gap > lineH * 1.5)) ln.items.forEach((x) => skip.add(x.i));
+    };
+    for (const ln of lines(items.filter(isTop))) judge(ln, bodyTop - ln.bottom);
+    for (const ln of lines(items.filter(isBot))) judge(ln, ln.top - bodyBottom);
+    return skip;
+  }
+
+  // Đoạn đọc = các trang đang hiện (1 hoặc 2 trang). Câu cuối trang chưa hết thì ghép với đầu trang sau (carry).
+  async ttsChunk() {
+    const ws = [...this.spreadEl.querySelectorAll('.rd-pg')];
+    let text = '';
+    const map = []; // { at, len, div }
+    let anyText = false;
+    for (const w of ws) {
+      await this.ensureTextLayer(w);
+      if (!w.tlo || w.dataset.notext) continue;
+      anyText = true;
+      const divs = w.tlo.textDivs;
+      const strs = w.tlo.textContentItemsStr;
+      const eol = w.eol || [];
+      const skip = this.headerFooterSkip(w, divs, strs);
+      if (text && !/\s$/.test(text)) text += ' ';
+      for (let i = 0; i < divs.length; i += 1) {
+        const str = strs[i] || '';
+        if (!skip.has(i) && str) {
+          map.push({ at: text.length, len: str.length, div: divs[i] });
+          text += str;
+        }
+        if (eol[i] && !/\s$/.test(text)) text += ' ';
+      }
+    }
+    if (!anyText) return { sentences: [], noText: true, carry: true };
+    const lang = detectLang(text, this.ttsLang || 'vi');
+    this.ttsLang = lang;
+    const locate = (pos, isEnd) => {
+      const q = isEnd ? pos - 1 : pos;
+      for (const m of map) if (q >= m.at && q < m.at + m.len) return [m.div, q - m.at + (isEnd ? 1 : 0)];
+      return null;
+    };
+    const sentences = splitSentences(text, lang).map(([a, b]) => ({ text: text.slice(a, b).replace(/\s+/g, ' '), a, b, p0: locate(a, false), p1: locate(b, true) }));
+    return { sentences, lang, carry: true, map };
+  }
+
+  async ttsAdvance() {
+    const sp = this.spreadFor(this.page);
+    const last = sp[sp.length - 1];
+    if (!this.total || last >= this.total) return false;
+    if (this.z !== 1) { this.z = 1; this.root.classList.remove('zoomed'); this.applyChrome(); }
+    this.page = last + 1;
+    await this.display(true);
+    return !this.closed;
+  }
+
+  ttsRange(s) {
+    const tn = (div) => (div.firstChild && div.firstChild.nodeType === 3 ? div.firstChild : null);
+    if (!s.p0 || !s.p1) return null;
+    const a = tn(s.p0[0]);
+    const b = tn(s.p1[0]);
+    if (!a || !b || !a.isConnected || !b.isConnected) return null;
+    const r = document.createRange();
+    try {
+      r.setStart(a, Math.min(s.p0[1], a.length));
+      r.setEnd(b, Math.min(s.p1[1], b.length));
+    } catch { return null; }
+    return r;
+  }
+
+  ttsShow(s) {
+    const r = this.ttsRange(s);
+    if (!r) { this.ttsClear(); return; }
+    try { if (window.CSS?.highlights && window.Highlight) CSS.highlights.set('tts', new Highlight(r)); } catch { /* trình duyệt cũ */ }
+    // Trang cao hơn màn (sách chữ vừa chiều rộng): cuộn để câu đang đọc nằm trong vùng nhìn thấy.
+    const st = this.stage;
+    if (st.scrollHeight <= st.clientHeight + 4) return;
+    const rr = r.getBoundingClientRect();
+    const sr = st.getBoundingClientRect();
+    if (rr.top < sr.top + 60 || rr.bottom > sr.bottom - 140) {
+      st.scrollBy({ top: rr.top - sr.top - sr.height * 0.3, behavior: 'smooth' });
+    }
+  }
+
+  ttsClear() {
+    try { CSS.highlights?.delete('tts'); } catch { /* bỏ qua */ }
+  }
+
+  ttsHit(target, chunk) {
+    const span = target?.closest?.('.textLayer span');
+    if (!span || !chunk?.map) return -1;
+    const m = chunk.map.find((x) => x.div === span);
+    if (!m) return -1;
+    return chunk.sentences.findIndex((s) => s.b > m.at && s.a < m.at + m.len);
+  }
+
   // ---------- Điều hướng ----------
   next() {
     const sp = this.spreadFor(this.page);
@@ -610,7 +790,7 @@ export class Reader {
     if (this.z !== 1) { this.z = 1; this.root.classList.remove('zoomed'); this.applyChrome(); }
     this.hideChrome();
     this.o.onActivity?.();
-    this.display(true);
+    this.display(true).then(() => this.tts?.viewChanged());
   }
   // Nút/cạnh bên trái màn hình: truyện (phải→trái) = trang sau; sách = trang trước.
   left() { this.o.dir === 'rtl' ? this.next() : this.prev(); }
@@ -633,6 +813,7 @@ export class Reader {
 
   setOption(key, value) {
     this.o[key] = value;
+    if (key === 'kind' && value === 'manga') this.tts?.close();
     this.o.onPrefChange?.(key, value);
     this.applyChrome();
     this.cache.clear();
@@ -657,6 +838,7 @@ export class Reader {
     this.root.querySelector('.rd-goto-btn').addEventListener('click', () => this.openGoto(), sig);
     this.root.querySelector('.rd-bms-btn').addEventListener('click', () => this.openBookmarks(), sig);
     this.btnBm.addEventListener('click', () => this.toggleBookmark(), sig);
+    this.btnTts.addEventListener('click', () => this.openListen(), sig);
     window.addEventListener('themechange', () => markThemeSeg(this.panel), sig);
     // Đang thao tác trên thanh thì không tự ẩn
     for (const el of [this.head, this.foot]) {
@@ -751,11 +933,14 @@ export class Reader {
       lastTap = now;
       const px = e.clientX;
       const py = e.clientY;
+      const tgt = e.target;
       tapTimer = setTimeout(() => {
         const hit = this.hitHighlight(px, py);
         if (hit) { this.o.onHighlightTap?.(hit); return; }
         const zone = cx / rect.width;
         if (this.z > 1 || pinched || (zone > 0.3 && zone < 0.7)) {
+          // Đang nghe: chạm vào một câu khác ở giữa trang = đọc từ câu đó.
+          if (this.tts?.tapTarget(tgt)) return;
           if (this.root.classList.contains('immersive')) this.showChrome(); else this.hideChrome();
         }
         else if (zone <= 0.3) this.left();
@@ -783,7 +968,7 @@ export class Reader {
         if (Math.abs(W - this.lastW) < 2 && Math.abs(H - this.lastH) < 2) return;
         this.lastW = W;
         this.lastH = H;
-        this.display(false);
+        this.display(false).then(() => this.tts?.relayout());
       }, 150);
     });
     this.lastW = this.stage.clientWidth;
@@ -794,6 +979,7 @@ export class Reader {
 
   close() {
     this.closed = true;
+    this.tts?.destroy();
     clearTimeout(this.hideTimer);
     document.querySelector('dialog.rd-goto')?.remove();
     document.querySelector('dialog.rd-bms')?.remove();

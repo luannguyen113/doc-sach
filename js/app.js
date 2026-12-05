@@ -25,6 +25,7 @@ import {
 } from './paper.js';
 import { loadRatings, saveRating, markPending, deleteRating, ratingOf, rKey } from './ratings.js';
 import { loadBookmarks, addBookmark, deleteBookmarks, bookmarksOf } from './bookmarks.js';
+import { ttsSupported, getVoices, voicesFor, pickVoice, saveVoice, langLabel, speakSample } from './tts.js';
 
 const app = document.getElementById('app');
 // Ảnh bìa từ mạng lỗi thì bỏ đi để hiện chữ thay thế (không dùng onerror nội tuyến vì CSP chặn).
@@ -274,7 +275,7 @@ function onNet() {
 }
 
 // ---------------- Phiên đọc ----------------
-const T = { s: null, timer: null, lastActive: 0, lastSave: 0, wake: null };
+const T = { s: null, timer: null, lastActive: 0, lastSave: 0, wake: null, listening: false };
 
 function sessStart() {
   const b = bookById(S.readingId);
@@ -282,7 +283,7 @@ function sessStart() {
   const x = info(b);
   T.s = {
     id: crypto.randomUUID(), bookId: b.id, title: x.title, genre: b.genre, series: x.series, vol: x.vol,
-    start: Date.now(), end: Date.now(), activeSec: 0, pages: [], device: deviceName(),
+    start: Date.now(), end: Date.now(), activeSec: 0, listenSec: 0, pages: [], device: deviceName(),
   };
   T.lastActive = Date.now();
   clearInterval(T.timer);
@@ -293,7 +294,11 @@ function sessTick() {
   if (!T.s) return;
   const now = Date.now();
   if (now - T.lastActive >= CONFIG.idleMs) { sessFlush(true); releaseWake(); return; }
-  if (document.visibilityState === 'visible') { T.s.activeSec += 5; T.s.end = now; }
+  if (document.visibilityState === 'visible') {
+    T.s.activeSec += 5;
+    if (T.listening) T.s.listenSec = (T.s.listenSec || 0) + 5; // nghe sách: vẫn là giờ đọc, ghi thêm phần nghe
+    T.s.end = now;
+  }
   if (now - T.lastSave > 30_000) sessFlush(false);
 }
 
@@ -301,6 +306,12 @@ function sessActivity() {
   T.lastActive = Date.now();
   if (S.readingId && !T.s) sessStart();
   requestWake();
+}
+
+// Nghe sách bật/tắt: giữ phiên đọc chạy (mỗi câu đọc xong cũng báo hoạt động) và đếm riêng giờ nghe.
+function sessListen(on) {
+  T.listening = on;
+  if (on) sessActivity();
 }
 
 function sessPage(n) {
@@ -1874,6 +1885,16 @@ async function renderSettings() {
           ${themeSegHtml()}
           <p class="muted xs">Riêng từng máy. Nền tối thì trang PDF sách chữ được đảo màu (chữ sáng trên nền đen); truyện tranh giữ nguyên màu.</p>
         </section>
+        <section class="card form" aria-label="Nghe sách">
+          <p><strong>Nghe sách</strong></p>
+          <label for="tts-vi">Giọng tiếng Việt</label>
+          <select id="tts-vi" class="tts-voice" data-lang="vi"><option>Đang tải danh sách giọng…</option></select>
+          <label for="tts-en">Giọng tiếng Anh</label>
+          <select id="tts-en" class="tts-voice" data-lang="en"><option>Đang tải danh sách giọng…</option></select>
+          <p class="muted xs tts-voice-note" hidden></p>
+          <div class="inline-btns"><button type="button" class="btn ghost" data-action="tts-test" data-lang="vi">Nghe thử tiếng Việt</button><button type="button" class="btn ghost" data-action="tts-test" data-lang="en">Nghe thử tiếng Anh</button></div>
+          <p class="muted xs">Giọng lưu riêng từng máy. Tốc độ chỉnh ngay trên thanh nghe khi đọc sách. Chỉ dùng cho sách chữ (PDF có chữ, EPUB/MOBI), không dùng cho truyện tranh và PDF scan. Màn hình phải bật trong lúc nghe.</p>
+        </section>
         <section class="card form">
           <label for="root">Thư mục sách trên Google Drive</label>
           <div class="inline"><input id="root" type="text" value="${esc(S.settings.rootFolder)}" autocomplete="off"><button type="button" class="btn" data-action="save-root">Lưu & quét lại</button></div>
@@ -1907,6 +1928,34 @@ async function renderSettings() {
       </main>
     </div>`;
   markThemeSeg(app);
+  fillVoiceSelects();
+}
+
+// Danh sách giọng của máy cho từng ngôn ngữ; chọn xong lưu ngay (riêng máy này).
+async function fillVoiceSelects() {
+  const note = app.querySelector('.tts-voice-note');
+  if (!ttsSupported()) {
+    app.querySelectorAll('.tts-voice').forEach((el) => { el.innerHTML = '<option>Không hỗ trợ</option>'; el.disabled = true; });
+    if (note) note.textContent = 'Trình duyệt này không hỗ trợ đọc to.';
+    return;
+  }
+  const list = await getVoices();
+  const missing = [];
+  app.querySelectorAll('.tts-voice').forEach((el) => {
+    const lang = el.dataset.lang;
+    const vs = voicesFor(lang, list);
+    const cur = pickVoice(lang, list);
+    if (!vs.length) missing.push(langLabel(lang));
+    el.innerHTML = vs.length
+      ? vs.map((v) => `<option value="${esc(v.voiceURI)}"${cur && v.voiceURI === cur.voiceURI ? ' selected' : ''}>${esc(v.name)}${v.localService ? '' : ' (cần mạng)'}</option>`).join('')
+      : '<option value="">Máy chưa có giọng này</option>';
+    el.disabled = !vs.length;
+    el.onchange = () => saveVoice(lang, el.value);
+  });
+  if (note) {
+    note.textContent = missing.length ? `Máy chưa có giọng ${missing.join(', ')}. Tải thêm trong phần “Chuyển văn bản thành giọng nói” của Cài đặt Android, rồi mở lại màn này.` : '';
+    note.hidden = !missing.length;
+  }
 }
 
 async function saveSettings() {
@@ -1919,6 +1968,15 @@ function bookmarkHooks(id) {
     bookmarks: () => bookmarksOf(S.bookmarks, id),
     addBookmark: async (rec) => { await addBookmark({ ...rec, bookId: id }); S.bookmarks = await loadBookmarks(); },
     removeBookmarks: async (ids) => { await deleteBookmarks(ids); S.bookmarks = await loadBookmarks(); },
+  };
+}
+
+// Nghe sách: tốc độ nhớ theo lần trước (đồng bộ giữa các máy); bật/tắt nghe báo cho phiên đọc.
+async function listenHooks() {
+  return {
+    ttsRate: (await getPref('ttsRate')) || 1,
+    onTtsRate: (v) => setPref('ttsRate', v),
+    onListen: sessListen,
   };
 }
 
@@ -1954,6 +2012,7 @@ async function openBook(id) {
     onHighlightTap: (hid) => openHighlightEditor(S.highlights[hid]),
     onEnd: () => onReachEnd(b),
     ...bookmarkHooks(id),
+    ...(await listenHooks()),
   });
   S.reader = reader;
   sessActivity();
@@ -2027,6 +2086,7 @@ async function openEbook(b) {
     onSelection: (action, sel) => onReaderSelection(b, action, sel),
     onHighlightTap: (hid) => openHighlightEditor(S.highlights[hid]),
     ...bookmarkHooks(id),
+    ...(await listenHooks()),
   });
   S.reader = reader;
   sessActivity();
@@ -2128,6 +2188,7 @@ async function makeCover(pdf, id) {
 }
 
 function closeReader() {
+  T.listening = false;
   sessFlush(true);
   releaseWake();
   S.reader?.close();
@@ -2266,6 +2327,12 @@ async function onClick(e) {
     S.local = new Set();
     toast('Đã xoá tất cả bản offline');
     return renderSettings();
+  }
+  if (a === 'tts-test') {
+    if (!ttsSupported()) { toast('Trình duyệt này không hỗ trợ đọc to'); return; }
+    await getVoices();
+    speakSample(el.dataset.lang, (await getPref('ttsRate')) || 1);
+    return;
   }
   if (a === 'sync') {
     try { const ok = await syncNow(); toast(ok ? 'Đã đồng bộ' : 'Chưa đồng bộ được (offline hoặc chưa đăng nhập)'); } catch (err) { handleErr(err); toast('Đồng bộ lỗi'); }
