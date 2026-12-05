@@ -352,7 +352,7 @@ export class Reader {
     w.tl = (async () => {
       const n = Number(w.dataset.page);
       const pg = await this.pdf.getPage(n);
-      const tc = await pg.getTextContent();
+      const tc = await pg.getTextContent({ includeMarkedContent: true });
       if (!tc.items.some((it) => it.str && it.str.trim())) { w.dataset.notext = '1'; return; }
       const scale = parseFloat(w.style.getPropertyValue('--scale-factor')) || 1;
       const div = document.createElement('div');
@@ -362,7 +362,6 @@ export class Reader {
       w.appendChild(div);
       // Cho nghe sách: textDivs khớp 1-1 với các mục có chữ (str) của textContent.
       w.tlo = tl;
-      w.eol = tc.items.filter((it) => it.str !== undefined).map((it) => Boolean(it.hasEOL));
     })().catch(() => { w.tl = null; });
     return w.tl;
   }
@@ -606,9 +605,12 @@ export class Reader {
     this.tts ||= new Listener(this, {
       rate: this.o.ttsRate,
       onRate: (v) => { this.o.ttsRate = v; this.o.onTtsRate?.(v); },
-      onListen: (on) => this.o.onListen?.(on),
+      onListen: (on, engine) => this.o.onListen?.(on, engine),
       onActivity: () => this.o.onActivity?.(),
       onEnd: () => this.o.onEnd?.(),
+      title: this.o.title,
+      cloudConfig: () => this.o.ttsCloudConfig?.(),
+      onCloudUsage: (n) => this.o.onTtsCloudUsage?.(n),
     });
     this.hideChrome();
     this.tts.open(hint);
@@ -659,82 +661,122 @@ export class Reader {
     return k;
   }
 
-  // Các mục chữ cần bỏ khi đọc: số trang, tiêu đề lặp lại ở mép trên/dưới trang (làm ở mức cố gắng).
-  // Bỏ khi dòng nằm trong 8% mép trên/dưới và: là số trang, hoặc ngắn và cách xa phần thân bài.
-  headerFooterSkip(w, divs, strs) {
-    const skip = new Set();
-    const pr = w.getBoundingClientRect();
-    if (!pr.height) return skip;
-    const items = [];
-    divs.forEach((d, i) => {
-      if (!strs[i] || !strs[i].trim()) return;
-      if (d.closest('.markedContent[aria-hidden="true"]')) { skip.add(i); return; } // PDF có gắn nhãn "Artifact"
-      const r = d.getBoundingClientRect();
-      if (!r.height) return;
-      items.push({ i, top: (r.top - pr.top) / pr.height, bottom: (r.bottom - pr.top) / pr.height, h: r.height / pr.height });
-    });
-    if (items.length < 4) return skip;
+  // Chữ của một trang cho nghe sách, tính thuần từ textContent của pdf.js (không cần vẽ trang),
+  // để trang đang hiện và trang sắp đọc (chuẩn bị trước âm thanh) cho ra đúng cùng một đoạn chữ.
+  // Trả về các mục có chữ theo thứ tự (khớp 1-1 với textDivs của lớp chữ): { str, eol, skip }.
+  // skip = số trang / tiêu đề lặp ở mép trên/dưới (mức cố gắng): dòng nằm trong 8% mép trang và
+  // là số trang, hoặc ngắn và cách xa thân bài; PDF có gắn nhãn "Artifact" thì bỏ theo nhãn.
+  static pageItems(tc, view) {
+    const y0 = view[1];
+    const H = (view[3] - view[1]) || 1;
+    const out = [];
+    const tags = [];
+    for (const it of tc.items) {
+      if (it.str === undefined) {
+        if (it.type === 'beginMarkedContent' || it.type === 'beginMarkedContentProps') tags.push(it.tag);
+        else if (it.type === 'endMarkedContent') tags.pop();
+        continue;
+      }
+      const t = it.transform || [1, 0, 0, 1, 0, 0];
+      const h = (it.height || Math.hypot(t[2], t[3]) || 0) / H;
+      const base = (t[5] - y0) / H;
+      out.push({ str: it.str, eol: Boolean(it.hasEOL), skip: tags.includes('Artifact'), top: 1 - base - h, bottom: 1 - base, h });
+    }
+    const items = out.map((x, i) => ({ ...x, i })).filter((x) => !x.skip && x.str.trim() && x.h > 0);
+    if (items.length < 4) return out;
     const band = 0.08;
     const isTop = (x) => (x.top + x.bottom) / 2 < band;
     const isBot = (x) => (x.top + x.bottom) / 2 > 1 - band;
     const body = items.filter((x) => !isTop(x) && !isBot(x));
-    if (!body.length) return skip;
+    if (!body.length) return out;
     const bodyTop = Math.min(...body.map((x) => x.top));
     const bodyBottom = Math.max(...body.map((x) => x.bottom));
-    const lineH = body.reduce((a, x) => a + x.h, 0) / body.length;
+    const lineH = body.reduce((acc, x) => acc + x.h, 0) / body.length;
     const lines = (list) => {
-      const out = [];
+      const res = [];
       for (const x of list) {
-        const ln = out.find((l) => Math.abs(l.mid - (x.top + x.bottom) / 2) < x.h * 0.6);
+        const ln = res.find((l) => Math.abs(l.mid - (x.top + x.bottom) / 2) < x.h * 0.6);
         if (ln) { ln.items.push(x); ln.top = Math.min(ln.top, x.top); ln.bottom = Math.max(ln.bottom, x.bottom); }
-        else out.push({ items: [x], top: x.top, bottom: x.bottom, mid: (x.top + x.bottom) / 2 });
+        else res.push({ items: [x], top: x.top, bottom: x.bottom, mid: (x.top + x.bottom) / 2 });
       }
-      return out;
+      return res;
     };
     const pageNo = /^[\s\-–—|·•]*((trang|page|p\.)\s*)?([0-9]{1,4}|[ivxlcdm]{1,7})([\s\-–—|·•/]+[0-9]{0,4})?[\s\-–—|·•]*$/i;
     const judge = (ln, gap) => {
-      const t = ln.items.sort((a, b) => a.i - b.i).map((x) => strs[x.i]).join(' ').trim();
-      if (pageNo.test(t) || (t.length <= 60 && gap > lineH * 1.5)) ln.items.forEach((x) => skip.add(x.i));
+      const t = ln.items.sort((m, n) => m.i - n.i).map((x) => x.str).join(' ').trim();
+      if (pageNo.test(t) || (t.length <= 60 && gap > lineH * 1.5)) ln.items.forEach((x) => { out[x.i].skip = true; });
     };
     for (const ln of lines(items.filter(isTop))) judge(ln, bodyTop - ln.bottom);
     for (const ln of lines(items.filter(isBot))) judge(ln, ln.top - bodyBottom);
-    return skip;
+    return out;
+  }
+
+  // Ghép chữ các trang (1 hoặc 2 trang của một lượt xem) thành một đoạn, kèm bản đồ vị trí -> (trang, mục).
+  static spreadText(pages) {
+    let text = '';
+    const map = []; // { at, len, page, i }
+    for (const { page, items } of pages) {
+      if (text && !/\s$/.test(text)) text += ' ';
+      items.forEach((it, i) => {
+        if (!it.skip && it.str) { map.push({ at: text.length, len: it.str.length, page, i }); text += it.str; }
+        if (it.eol && !/\s$/.test(text)) text += ' ';
+      });
+    }
+    return { text, map };
+  }
+
+  async pageItemsFor(n) {
+    this.itemsCache ||= new Map();
+    if (!this.itemsCache.has(n)) {
+      this.itemsCache.set(n, (async () => {
+        const pg = await this.pdf.getPage(n);
+        const tc = await pg.getTextContent({ includeMarkedContent: true });
+        return tc.items.some((it) => it.str && it.str.trim()) ? Reader.pageItems(tc, pg.view) : null;
+      })().catch(() => { this.itemsCache.delete(n); return null; }));
+    }
+    return this.itemsCache.get(n);
+  }
+
+  async ttsTextFor(pages) {
+    const data = [];
+    for (const page of pages) {
+      const items = await this.pageItemsFor(page);
+      if (items) data.push({ page, items });
+    }
+    if (!data.length) return null;
+    return Reader.spreadText(data);
   }
 
   // Đoạn đọc = các trang đang hiện (1 hoặc 2 trang). Câu cuối trang chưa hết thì ghép với đầu trang sau (carry).
   async ttsChunk() {
     const ws = [...this.spreadEl.querySelectorAll('.rd-pg')];
-    let text = '';
-    const map = []; // { at, len, div }
-    let anyText = false;
-    for (const w of ws) {
-      await this.ensureTextLayer(w);
-      if (!w.tlo || w.dataset.notext) continue;
-      anyText = true;
-      const divs = w.tlo.textDivs;
-      const strs = w.tlo.textContentItemsStr;
-      const eol = w.eol || [];
-      const skip = this.headerFooterSkip(w, divs, strs);
-      if (text && !/\s$/.test(text)) text += ' ';
-      for (let i = 0; i < divs.length; i += 1) {
-        const str = strs[i] || '';
-        if (!skip.has(i) && str) {
-          map.push({ at: text.length, len: str.length, div: divs[i] });
-          text += str;
-        }
-        if (eol[i] && !/\s$/.test(text)) text += ' ';
-      }
-    }
-    if (!anyText) return { sentences: [], noText: true, carry: true };
+    const pages = ws.map((w) => Number(w.dataset.page));
+    await Promise.all(ws.map((w) => this.ensureTextLayer(w)));
+    const t = await this.ttsTextFor(pages);
+    if (!t) return { sentences: [], noText: true, carry: true };
+    const { text } = t;
+    const divsOf = new Map(ws.map((w) => [Number(w.dataset.page), w.tlo?.textDivs || []]));
+    const map = t.map.map((m) => ({ ...m, div: divsOf.get(m.page)?.[m.i] || null }));
     const lang = detectLang(text, this.ttsLang || 'vi');
     this.ttsLang = lang;
     const locate = (pos, isEnd) => {
       const q = isEnd ? pos - 1 : pos;
-      for (const m of map) if (q >= m.at && q < m.at + m.len) return [m.div, q - m.at + (isEnd ? 1 : 0)];
+      for (const m of map) if (q >= m.at && q < m.at + m.len) return m.div ? [m.div, q - m.at + (isEnd ? 1 : 0)] : null;
       return null;
     };
     const sentences = splitSentences(text, lang).map(([a, b]) => ({ text: text.slice(a, b).replace(/\s+/g, ' '), a, b, p0: locate(a, false), p1: locate(b, true) }));
     return { sentences, lang, carry: true, map };
+  }
+
+  // Đoạn đọc của lượt xem kế tiếp, chỉ lấy chữ (không lật trang) - để chuẩn bị trước âm thanh giọng Google.
+  async ttsPeek() {
+    const sp = this.spreadFor(this.page);
+    const last = sp[sp.length - 1];
+    if (!this.total || last >= this.total) return null;
+    const t = await this.ttsTextFor(this.spreadFor(last + 1));
+    if (!t) return null;
+    const lang = detectLang(t.text, this.ttsLang || 'vi');
+    return { sentences: splitSentences(t.text, lang).map(([a, b]) => ({ text: t.text.slice(a, b).replace(/\s+/g, ' ') })), lang, carry: true };
   }
 
   async ttsAdvance() {

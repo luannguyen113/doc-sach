@@ -1,7 +1,7 @@
 """Bộ kiểm thử tự động của app Đọc sách (chạy trước khi đẩy code).
 
 Cách chạy (từ thư mục gốc repo):  python3 tests/run_all.py
-Cần: Python 3, Playwright (pip install playwright) và Google Chrome / Chromium.
+Cần: Python 3, Playwright (pip install playwright) và Google Chrome / Chromium. Không gọi Google thật: mọi yêu cầu tới Drive và giọng Google đều được trả lời giả.
 Giọng đọc được giả lập (tests/fake_speech.js) vì Chrome không giao diện không có giọng thật.
 """
 import functools, http.server, json, os, shutil, sys, threading
@@ -36,10 +36,10 @@ def chrome_path():
     return shutil.which('google-chrome') or shutil.which('chromium')
 
 
-def open_reader(ctx, kind):
+def open_reader(ctx, kind, extra=''):
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errs.append(f'{kind}: {e}'))
-    pg.goto(f'{BASE}/tests/harness.html?k={kind}')
+    pg.goto(f'{BASE}/tests/harness.html?k={kind}{extra}')
     pg.wait_for_function('window.ready === true', timeout=20000)
     pg.wait_for_timeout(800)
     return pg
@@ -241,6 +241,123 @@ def test_library(ctx):
     pg.close()
 
 
+
+# ---------- Giọng Google (yêu cầu tới texttospeech.googleapis.com được trả lời giả) ----------
+SILENCE_B64 = __import__('base64').b64encode(open(os.path.join(TESTS, 'samples', 'silence.mp3'), 'rb').read()).decode()
+TTS = {'requests': [], 'fail': None}
+
+
+def tts_route(route):
+    import re as _re
+    req = route.request
+    if '/voices' in req.url:
+        return route.fulfill(status=200, content_type='application/json', body=json.dumps({'voices': [
+            {'name': 'vi-VN-Wavenet-A', 'ssmlGender': 'FEMALE'}, {'name': 'vi-VN-Wavenet-B', 'ssmlGender': 'MALE'}, {'name': 'vi-VN-Neural2-A', 'ssmlGender': 'FEMALE'}]}))
+    if TTS['fail']:
+        return route.fulfill(status=TTS['fail'], content_type='application/json', body=json.dumps({'error': {'message': 'API key not valid'}}))
+    body = json.loads(req.post_data)
+    ssml = body['input']['ssml']
+    TTS['requests'].append({'ssml': ssml, 'voice': body['voice']['name'], 'tp': body.get('enableTimePointing')})
+    n = len(_re.findall(r'<mark name="s\d+"/>', ssml))
+    tps = [{'markName': f's{i}', 'timeSeconds': round(1.1 * i / max(n, 1), 3)} for i in range(n)]
+    return route.fulfill(status=200, content_type='application/json', body=json.dumps({'audioContent': SILENCE_B64, 'timepoints': tps}))
+
+
+def ssml_texts():
+    import re as _re
+    out = []
+    for r in TTS['requests']:
+        out += [_re.sub(r'<[^>]+>', '', x).strip() for x in r['ssml'].split('<mark')[1:]]
+        out = [x.replace('name="s', '').split('"/>', 1)[-1].strip() if '"/>' in x else x for x in out]
+    return out
+
+
+def test_cloud(b):
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx.add_init_script(FAKE_SPEECH)
+    ctx.route('https://texttospeech.googleapis.com/**', tts_route)
+    pg = open_reader(ctx, 'pdf', '&cloud=1')
+    pg.evaluate("document.querySelector('.rd-tts-btn').click()")
+    pg.wait_for_timeout(1500)
+    check('Google: dùng giọng Google khi có key', pg.evaluate('R.tts.engine') == 'cloud' and len(TTS['requests']) >= 1)
+    first = TTS['requests'][0]
+    check('Google: gửi SSML có mốc từng câu, giọng đã chọn', first['tp'] == ['SSML_MARK'] and first['voice'] == 'vi-VN-Wavenet-A' and '<mark name="s0"/>' in first['ssml'])
+    check('Google: đoạn đầu ngắn cho nhanh có tiếng', len(first['ssml']) < 700, str(len(first['ssml'])))
+    check('Google: không dùng giọng của máy', len(pg.evaluate('window.__spoken')) == 0)
+    check('Google: báo phiên đọc đang nghe bằng giọng Google', ['listen', True] in pg.evaluate('log'))
+    hl = pg.evaluate("CSS.highlights.has('tts') ? [...CSS.highlights.get('tts')][0].toString() : null")
+    check('Google: tô sáng câu đang đọc', bool(hl), repr(hl))
+    check('Google: nút trên màn hình khoá', pg.evaluate("navigator.mediaSession.playbackState") == 'playing')
+    # Tắt màn hình: vẫn phát
+    pg.evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))")
+    pg.wait_for_timeout(300)
+    check('Google: tắt màn hình vẫn phát', pg.evaluate('R.tts.playing') is True and not pg.evaluate('R.tts.audio.paused'))
+    # Đổi tốc độ: không gửi lại yêu cầu
+    nreq = len(TTS['requests'])
+    pg.evaluate("R.tts.setRate(1.5)")
+    check('Google: đổi tốc độ phát ngay, không tạo lại âm thanh', abs(pg.evaluate('R.tts.audio.playbackRate') - 1.5) < 1e-9 and len(TTS['requests']) == nreq)
+    pg.evaluate("R.tts.setRate(1.2)")
+    pg.wait_for_timeout(9000)
+    texts = ' '.join(r['ssml'] for r in TTS['requests'])
+    check('Google: đọc hết sách, tự lật trang khi tắt màn hình', ['end'] in pg.evaluate('log') and 'giấc mơ đẹp' in texts, str(len(TTS['requests'])))
+    check('Google: ghép câu bị cắt ngang qua trang', 'cắt ngang sang trang thứ hai' in texts)
+    check('Google: bỏ tiêu đề đầu trang và số trang', 'thử nghiệm' not in texts)
+    ss = [r['ssml'] for r in TTS['requests']]
+    check('Google: chuẩn bị trước trang sau, không gửi trùng', len(ss) == len(set(ss)), str(len(ss) - len(set(ss))))
+    check('Google: báo số ký tự đã dùng', len(pg.evaluate('usage')) == len(ss) and all(x > 0 for x in pg.evaluate('usage')))
+    # Tạm dừng rồi nghe tiếp đúng chỗ
+    pg.evaluate("R.goTo(1)")
+    pg.wait_for_timeout(800)
+    pg.click('.rd-tts [data-tts="play"]', force=True)
+    pg.wait_for_timeout(400)
+    pg.evaluate("R.tts.pause()")
+    n1 = len(TTS['requests'])
+    t1 = pg.evaluate('R.tts.audio.currentTime')
+    pg.evaluate("R.tts.play()")
+    pg.wait_for_timeout(200)
+    check('Google: tạm dừng rồi nghe tiếp đúng chỗ', len(TTS['requests']) == n1 and pg.evaluate('R.tts.audio.currentTime') >= t1 and pg.evaluate('R.tts.playing'))
+    # Key bị từ chối: chuyển sang giọng của máy
+    pg.evaluate("R.tts.pause()")
+    TTS['fail'] = 403
+    pg.evaluate("window.__dur = 100000; R.tts.clips.clear(); R.tts.step(1)")
+    pg.evaluate("R.tts.play()")
+    pg.wait_for_timeout(800)
+    check('Google: key bị từ chối thì tự chuyển sang giọng của máy', pg.evaluate('R.tts.engine') == 'device' and len(pg.evaluate('window.__spoken')) >= 1)
+    TTS['fail'] = None
+    pg.close()
+    # Hết mức miễn phí: dùng giọng của máy ngay từ đầu
+    pg = open_reader(ctx, 'epub', '&cloud=1')
+    pg.evaluate("window.cloudBlocked = true; window.__dur = 100000")
+    pg.evaluate("document.querySelector('.rd-tts-btn').click()")
+    pg.wait_for_timeout(800)
+    check('Google: hết mức miễn phí thì dùng giọng của máy', pg.evaluate('R.tts.engine') == 'device')
+    pg.evaluate("R.tts.close(); window.cloudBlocked = false; R.view.goTo(0)")
+    pg.wait_for_timeout(800)
+    n0 = len(TTS['requests'])
+    pg.evaluate("document.querySelector('.rd-tts-btn').click()")
+    pg.wait_for_timeout(6000)
+    texts = ' '.join(r['ssml'] for r in TTS['requests'][n0:])
+    check('Google (EPUB): đọc hết hai chương', 'Chương hai chỉ có một câu.' in texts and ['end'] in pg.evaluate('log'))
+    pg.close()
+    # Cài đặt
+    st = ctx.new_page()
+    st.on('pageerror', lambda e: errs.append(f'settings-cloud: {e}'))
+    st.goto(f'{BASE}/index.html#/settings')
+    st.wait_for_timeout(1500)
+    st.fill('#tts-key', 'test-key')
+    st.click('[data-action="save-tts-key"]')
+    st.wait_for_timeout(1200)
+    opts = st.inner_text('#gtts-vi')
+    check('Cài đặt: lưu key và tải danh sách giọng Google (WaveNet/Standard)', 'Wavenet A' in opts and 'Neural2' not in opts, opts)
+    st.click('[data-action="gtts-test"][data-lang="vi"]')
+    st.wait_for_timeout(1200)
+    check('Cài đặt: nghe thử giọng Google và cộng ký tự đã dùng', st.inner_text('.tts-usage').split(' ')[0] not in ('0', ''), st.inner_text('.tts-usage'))
+    st.click('.tts-engine [data-v="device"]')
+    st.wait_for_timeout(400)
+    check('Cài đặt: chọn giọng của máy thì ẩn phần giọng Google', st.is_hidden('.tts-cloud'))
+    st.close()
+    ctx.close()
+
 def test_sync(b):
     ctx = b.new_context()
     ctx.route('**/js/drive.js', lambda r: r.fulfill(status=200, content_type='text/javascript', body=FAKE_DRIVE))
@@ -275,7 +392,7 @@ def test_sync(b):
 
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
     ctx.add_init_script(FAKE_SPEECH)
     test_pdf(ctx)
@@ -284,6 +401,7 @@ with sync_playwright() as p:
     test_library(ctx)
     ctx.close()
     test_sync(b)
+    test_cloud(b)
     b.close()
 srv.shutdown()
 

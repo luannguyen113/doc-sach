@@ -26,6 +26,7 @@ import {
 import { loadRatings, saveRating, markPending, deleteRating, ratingOf, rKey } from './ratings.js';
 import { loadBookmarks, addBookmark, deleteBookmarks, bookmarksOf } from './bookmarks.js';
 import { ttsSupported, getVoices, voicesFor, pickVoice, saveVoice, langLabel, speakSample } from './tts.js';
+import { synth as cloudSynth, listVoices, voiceLabel, monthKey, FREE_CHARS, WARN_CHARS, DEFAULT_VOICE } from './cloudtts.js';
 
 const app = document.getElementById('app');
 // Ảnh bìa từ mạng lỗi thì bỏ đi để hiện chữ thay thế (không dùng onerror nội tuyến vì CSP chặn).
@@ -316,7 +317,7 @@ function onNet() {
 }
 
 // ---------------- Phiên đọc ----------------
-const T = { s: null, timer: null, lastActive: 0, lastSave: 0, wake: null, listening: false };
+const T = { s: null, timer: null, lastActive: 0, lastSave: 0, lastTick: 0, wake: null, listening: false, listenEngine: 'device' };
 
 function sessStart() {
   const b = bookById(S.readingId);
@@ -327,6 +328,7 @@ function sessStart() {
     start: Date.now(), end: Date.now(), activeSec: 0, listenSec: 0, pages: [], device: deviceName(),
   };
   T.lastActive = Date.now();
+  T.lastTick = Date.now();
   clearInterval(T.timer);
   T.timer = setInterval(sessTick, 5000);
 }
@@ -334,10 +336,15 @@ function sessStart() {
 function sessTick() {
   if (!T.s) return;
   const now = Date.now();
+  // Tính theo đồng hồ thật: khi tắt màn hình trình duyệt gọi hàm này thưa hơn 5 giây.
+  const dt = Math.min(Math.max(0, Math.round((now - (T.lastTick || now)) / 1000)), 70);
+  T.lastTick = now;
   if (now - T.lastActive >= CONFIG.idleMs) { sessFlush(true); releaseWake(); return; }
-  if (document.visibilityState === 'visible') {
-    T.s.activeSec += 5;
-    if (T.listening) T.s.listenSec = (T.s.listenSec || 0) + 5; // nghe sách: vẫn là giờ đọc, ghi thêm phần nghe
+  // Nghe bằng giọng Google khi tắt màn hình vẫn tính là đọc.
+  const bgListen = T.listening && T.listenEngine === 'cloud';
+  if (document.visibilityState === 'visible' || bgListen) {
+    T.s.activeSec += dt;
+    if (T.listening) T.s.listenSec = (T.s.listenSec || 0) + dt; // nghe sách: vẫn là giờ đọc, ghi thêm phần nghe
     T.s.end = now;
   }
   if (now - T.lastSave > 30_000) sessFlush(false);
@@ -346,13 +353,16 @@ function sessTick() {
 function sessActivity() {
   T.lastActive = Date.now();
   if (S.readingId && !T.s) sessStart();
-  requestWake();
+  if (!(T.listening && T.listenEngine === 'cloud')) requestWake();
 }
 
 // Nghe sách bật/tắt: giữ phiên đọc chạy (mỗi câu đọc xong cũng báo hoạt động) và đếm riêng giờ nghe.
-function sessListen(on) {
+// Giọng Google không cần giữ màn hình sáng (để máy tự tắt màn hình cho đỡ hao pin); giọng của máy thì cần.
+function sessListen(on, engine = 'device') {
   T.listening = on;
-  if (on) sessActivity();
+  T.listenEngine = engine;
+  if (on && engine === 'cloud') { releaseWake(); T.lastActive = Date.now(); if (S.readingId && !T.s) sessStart(); }
+  else if (on) sessActivity();
 }
 
 function sessPage(n) {
@@ -1932,13 +1942,31 @@ async function renderSettings() {
         </section>
         <section class="card form" aria-label="Nghe sách">
           <p><strong>Nghe sách</strong></p>
+          <div class="seg tts-engine" role="radiogroup" aria-label="Giọng đọc">
+            <button type="button" role="radio" data-action="tts-engine" data-v="cloud">Giọng Google</button>
+            <button type="button" role="radio" data-action="tts-engine" data-v="device">Giọng của máy</button>
+          </div>
+          <p class="muted xs tts-engine-note"></p>
+          <div class="tts-cloud">
+            <label for="tts-key">API key giọng Google (Cloud Text-to-Speech)</label>
+            <div class="inline"><input id="tts-key" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-action="save-tts-key">Lưu & thử</button></div>
+            <label for="gtts-vi">Giọng Google tiếng Việt</label>
+            <select id="gtts-vi" class="gtts-voice" data-lang="vi"><option>Nhập API key để tải danh sách giọng</option></select>
+            <label for="gtts-en">Giọng Google tiếng Anh</label>
+            <select id="gtts-en" class="gtts-voice" data-lang="en"><option>Nhập API key để tải danh sách giọng</option></select>
+            <div class="inline-btns"><button type="button" class="btn ghost" data-action="gtts-test" data-lang="vi">Nghe thử tiếng Việt</button><button type="button" class="btn ghost" data-action="gtts-test" data-lang="en">Nghe thử tiếng Anh</button></div>
+            <p class="tts-usage tnum"></p>
+            <label class="switch-row tts-over" hidden><span><strong>Cho dùng tiếp tháng này</strong><br><span class="muted xs">Đã hết 4 triệu ký tự miễn phí. Bật thì Google tính phí 4 USD cho mỗi 1 triệu ký tự (giọng WaveNet).</span></span><input type="checkbox" data-action="tts-over"></label>
+            <p class="muted xs">Giọng Google đọc được khi tắt màn hình và khoá máy, có nút phát/dừng trên màn hình khoá. Chữ trong sách được gửi lên Google để đổi thành âm thanh. Mất mạng thì tự chuyển sang giọng của máy.</p>
+          </div>
+          <p class="muted xs" style="margin-top:12px"><strong>Giọng của máy</strong> (dùng khi chọn “Giọng của máy” hoặc khi mất mạng)</p>
           <label for="tts-vi">Giọng tiếng Việt</label>
           <select id="tts-vi" class="tts-voice" data-lang="vi"><option>Đang tải danh sách giọng…</option></select>
           <label for="tts-en">Giọng tiếng Anh</label>
           <select id="tts-en" class="tts-voice" data-lang="en"><option>Đang tải danh sách giọng…</option></select>
           <p class="muted xs tts-voice-note" hidden></p>
           <div class="inline-btns"><button type="button" class="btn ghost" data-action="tts-test" data-lang="vi">Nghe thử tiếng Việt</button><button type="button" class="btn ghost" data-action="tts-test" data-lang="en">Nghe thử tiếng Anh</button></div>
-          <p class="muted xs">Giọng lưu riêng từng máy. Tốc độ chỉnh ngay trên thanh nghe khi đọc sách. Chỉ dùng cho sách chữ (PDF có chữ, EPUB/MOBI), không dùng cho truyện tranh và PDF scan. Màn hình phải bật trong lúc nghe.</p>
+          <p class="muted xs">Giọng của máy lưu riêng từng máy và cần bật màn hình trong lúc nghe. Tốc độ chỉnh ngay trên thanh nghe khi đọc sách. Chỉ dùng cho sách chữ (PDF có chữ, EPUB/MOBI), không dùng cho truyện tranh và PDF scan.</p>
         </section>
         <section class="card form">
           <label for="root">Thư mục sách trên Google Drive</label>
@@ -1974,6 +2002,44 @@ async function renderSettings() {
     </div>`;
   markThemeSeg(app);
   fillVoiceSelects();
+  fillCloudSettings();
+}
+
+// Phần giọng Google trong Cài đặt: chọn bộ đọc, key, danh sách giọng, số ký tự đã dùng.
+async function fillCloudSettings({ reloadVoices = true } = {}) {
+  const box = app.querySelector('.tts-cloud');
+  if (!box) return;
+  const key = (await getPref('ttsKey')) || '';
+  const engine = (await getPref('ttsEngine')) || 'cloud';
+  app.querySelectorAll('.tts-engine [data-v]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === engine)));
+  const note = app.querySelector('.tts-engine-note');
+  note.textContent = engine === 'cloud'
+    ? (key ? 'Đang dùng giọng Google: tắt màn hình vẫn nghe.' : 'Cần API key giọng Google (xem hướng dẫn trong tài liệu dự án). Chưa có key thì app dùng giọng của máy.')
+    : 'Đang dùng giọng của máy: cần bật màn hình trong lúc nghe.';
+  box.hidden = engine !== 'cloud';
+  const inp = app.querySelector('#tts-key');
+  if (inp && document.activeElement !== inp) inp.value = key;
+  const used = await cloudUsage();
+  const allow = (await getPref('ttsAllowOver')) === monthKey();
+  app.querySelector('.tts-usage').innerHTML = `<span class="big tnum">${fmtChars(used)}</span> <span class="muted xs">/ 4 triệu ký tự miễn phí tháng ${new Date().getMonth() + 1} (cộng mọi máy)</span>`;
+  const over = app.querySelector('.tts-over');
+  over.hidden = used < FREE_CHARS;
+  over.querySelector('input').checked = allow;
+  if (!reloadVoices || !key) return;
+  for (const el of app.querySelectorAll('.gtts-voice')) {
+    const lang = el.dataset.lang;
+    const prefKey = lang === 'vi' ? 'ttsVoiceVi' : 'ttsVoiceEn';
+    try {
+      const vs = await listVoices(key, lang);
+      const cur = (await getPref(prefKey)) || DEFAULT_VOICE[lang];
+      el.innerHTML = vs.map((v) => `<option value="${esc(v.name)}"${v.name === cur ? ' selected' : ''}>${esc(voiceLabel(v))}</option>`).join('') || '<option value="">Không có giọng</option>';
+      el.disabled = !vs.length;
+      el.onchange = () => setPref(prefKey, el.value);
+    } catch (err) {
+      el.innerHTML = `<option value="">${esc(err.kind === 'auth' ? 'Key bị từ chối' : 'Chưa tải được danh sách giọng')}</option>`;
+      el.disabled = true;
+    }
+  }
 }
 
 // Danh sách giọng của máy cho từng ngôn ngữ; chọn xong lưu ngay (riêng máy này).
@@ -2022,8 +2088,48 @@ async function listenHooks() {
     ttsRate: (await getPref('ttsRate')) || 1,
     onTtsRate: (v) => setPref('ttsRate', v),
     onListen: sessListen,
+    ttsCloudConfig: cloudConfig,
+    onTtsCloudUsage: addCloudUsage,
   };
 }
+
+// ---------- Giọng Google: cấu hình và đếm ký tự ----------
+// Ký tự đã dùng trong tháng lưu riêng từng máy (pref "ttsUsage:<máy>") rồi cộng lại, để hai máy không ghi đè số của nhau.
+const usageKey = () => `ttsUsage:${deviceName()}`;
+async function cloudUsage() {
+  const prefs = (await db.get('kv', 'prefs')) || {};
+  const m = monthKey();
+  let n = 0;
+  for (const [k, v] of Object.entries(prefs)) if (k.startsWith('ttsUsage:') && v?.value?.month === m) n += v.value.chars || 0;
+  return n;
+}
+async function cloudConfig() {
+  const key = (await getPref('ttsKey')) || '';
+  const engine = (await getPref('ttsEngine')) || 'cloud';
+  if (!key || engine !== 'cloud') return null;
+  const used = await cloudUsage();
+  const allow = (await getPref('ttsAllowOver')) === monthKey();
+  const blocked = used >= FREE_CHARS && !allow;
+  return {
+    key,
+    voices: { vi: (await getPref('ttsVoiceVi')) || DEFAULT_VOICE.vi, en: (await getPref('ttsVoiceEn')) || DEFAULT_VOICE.en },
+    blocked,
+    blockMsg: 'Đã dùng hết 4 triệu ký tự miễn phí giọng Google tháng này',
+  };
+}
+async function addCloudUsage(chars) {
+  const m = monthKey();
+  const before = await cloudUsage();
+  const mine = await getPref(usageKey());
+  const cur = mine?.month === m ? mine.chars || 0 : 0;
+  await setPref(usageKey(), { month: m, chars: cur + chars });
+  const after = before + chars;
+  const allow = (await getPref('ttsAllowOver')) === m;
+  if (before < WARN_CHARS && after >= WARN_CHARS && after < FREE_CHARS) toast(`Giọng Google: tháng này đã dùng ${fmtChars(after)} / 4 triệu ký tự miễn phí`);
+  if (after >= FREE_CHARS && !allow) return { blocked: true, blockMsg: 'Đã dùng hết 4 triệu ký tự miễn phí giọng Google tháng này' };
+  return { blocked: false };
+}
+const fmtChars = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2).replace('.', ',')} triệu` : Math.round(n).toLocaleString('vi-VN'));
 
 // ---------------- Mở sách ----------------
 async function openBook(id) {
@@ -2384,6 +2490,42 @@ async function onClick(e) {
     S.local = new Set();
     toast('Đã xoá tất cả bản offline');
     return renderSettings();
+  }
+  if (a === 'tts-engine') {
+    await setPref('ttsEngine', el.dataset.v);
+    return fillCloudSettings();
+  }
+  if (a === 'save-tts-key') {
+    const v = app.querySelector('#tts-key').value.trim();
+    await setPref('ttsKey', v);
+    if (!v) { toast('Đã xoá API key giọng Google'); return fillCloudSettings(); }
+    try {
+      await listVoices(v, 'vi');
+      toast('Key dùng được');
+    } catch (err) {
+      toast(err.kind === 'auth' ? `Google từ chối key: ${err.message}` : `Chưa thử được key: ${err.message}`);
+    }
+    return fillCloudSettings();
+  }
+  if (a === 'gtts-test') {
+    const cfg = await cloudConfig();
+    if (!cfg) { toast('Chưa có API key giọng Google'); return; }
+    const lang = el.dataset.lang;
+    try {
+      const c = await cloudSynth({ key: cfg.key, voice: cfg.voices[lang], lang, texts: [lang === 'en' ? 'This is how your books will sound.' : 'Đây là giọng Google đọc sách cho anh. Tắt màn hình vẫn nghe được.'] });
+      await addCloudUsage(c.chars);
+      const au = new Audio(c.url);
+      au.playbackRate = (await getPref('ttsRate')) || 1;
+      au.onended = () => URL.revokeObjectURL(c.url);
+      au.play();
+      fillCloudSettings({ reloadVoices: false });
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (a === 'tts-over') {
+    await setPref('ttsAllowOver', el.checked ? monthKey() : '');
+    toast(el.checked ? 'Tháng này dùng tiếp giọng Google (có tính phí)' : 'Đã tắt dùng vượt mức miễn phí');
+    return fillCloudSettings({ reloadVoices: false });
   }
   if (a === 'tts-test') {
     if (!ttsSupported()) { toast('Trình duyệt này không hỗ trợ đọc to'); return; }

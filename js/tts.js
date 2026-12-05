@@ -17,7 +17,14 @@
 //   ttsChapterKey()              khoá chương hiện tại (null = không biết chương)
 //   ttsHit(target, chunk)        vị trí câu tại chỗ chạm (-1 nếu không trúng câu nào)
 //   ttsFind(hint, chunk)         vị trí câu chứa điểm { node, offset } (đầu đoạn chữ đã chọn), -1 nếu không thấy
+//   ttsPeek()                    (tuỳ chọn) đoạn đọc kế tiếp chỉ có chữ, không lật trang — để chuẩn bị trước âm thanh
+//
+// Hai bộ đọc (engine):
+//   'device' giọng có sẵn của máy (speechSynthesis): miễn phí, không cần mạng, nhưng phải bật màn hình.
+//   'cloud'  giọng Google (cloudtts.js): đọc từng nhóm câu thành MP3 phát bằng <audio>, tắt màn hình vẫn nghe,
+//            có nút trên màn hình khoá (Media Session). Mất mạng / key lỗi / hết mức miễn phí -> tự về 'device'.
 import { icon, toast } from './ui.js';
+import { synth as cloudSynth, clipEnd, CloudError } from './cloudtts.js';
 
 export const RATE_MIN = 0.5;
 export const RATE_MAX = 2;
@@ -217,7 +224,8 @@ export function buildDomChunk(doc, from, lang) {
 export class Listener {
   /**
    * reader: xem đầu file.
-   * o: { rate, onRate(v), onListen(on), onActivity(), onEnd() }
+   * o: { rate, onRate(v), onListen(on, engine), onActivity(), onEnd(), title,
+   *      cloudConfig() -> { key, voices: { vi, en }, blocked, blockMsg } | null, onCloudUsage(chars) -> { blocked } }
    */
   constructor(reader, o = {}) {
     this.r = reader;
@@ -233,6 +241,11 @@ export class Listener {
     this.errors = 0;
     this.emptyRun = 0;
     this.warned = new Set();
+    this.engine = 'device';
+    this.cfg = null;
+    this.clips = new Map(); // bộ nhớ đệm âm thanh giọng Google: khoá -> Promise<{ url, marks }>
+    this.clip = null; // đoạn âm thanh đang phát: { url, marks, start, end, tok, cur }
+    this.fast = true; // đoạn đầu sau một thao tác của người dùng thì ngắn cho nhanh có tiếng
     this.build();
   }
 
@@ -283,6 +296,11 @@ export class Listener {
     this.rateInput.addEventListener('input', () => this.setRate(Number(this.rateInput.value), { live: true }));
     this.rateInput.addEventListener('change', () => this.setRate(Number(this.rateInput.value)));
     this.onVis = () => {
+      if (this.engine === 'cloud') {
+        // Giọng Google phát tiếp khi tắt màn hình; mở màn hình lên thì tô lại câu đang đọc.
+        if (document.visibilityState === 'visible' && this.chunk?.sentences[this.idx]) this.r.ttsShow(this.chunk.sentences[this.idx]);
+        return;
+      }
       if (document.visibilityState === 'hidden' && this.playing) { this.pause(); this.pausedByHide = true; }
       else if (document.visibilityState === 'visible' && this.pausedByHide) {
         this.pausedByHide = false;
@@ -322,9 +340,12 @@ export class Listener {
   // ---------- Mở / đóng ----------
   // hint: { node, offset } = đọc từ câu chứa điểm này (nút "Nghe" trên thanh chọn chữ); bỏ trống = từ đầu phần đang hiện.
   async open(hint) {
-    if (!ttsSupported()) { toast('Trình duyệt này không hỗ trợ đọc to'); return; }
     if (this.active) { if (hint) this.startAt(hint); else if (!this.playing) this.play(); return; }
+    this.cfg = (await this.o.cloudConfig?.()) || null;
+    this.engine = this.pickEngine();
+    if (this.engine === 'device' && !ttsSupported()) { toast('Trình duyệt này không hỗ trợ đọc to'); return; }
     this.active = true;
+    this.fast = true;
     this.el.hidden = false;
     this.r.root.classList.add('tts-on');
     this.r.root.querySelector('.rd-tts-btn')?.setAttribute('aria-pressed', 'true');
@@ -333,7 +354,7 @@ export class Listener {
     await Promise.all([getVoices(), this.r.ttsPrepare?.()]);
     if (!this.active) return;
     this.playing = true;
-    this.o.onListen?.(true);
+    this.o.onListen?.(true, this.engine);
     this.renderBar();
     await this.load('view');
     if (hint) this.seek(hint);
@@ -375,26 +396,34 @@ export class Listener {
     this.ratePanel.hidden = true;
     this.r.root.classList.remove('tts-on');
     this.r.root.querySelector('.rd-tts-btn')?.setAttribute('aria-pressed', 'false');
+    if (this.audio) { this.audio.removeAttribute('src'); this.audio.load(); }
+    this.clearMedia();
   }
 
   destroy() {
     this.close();
+    for (const p of this.clips.values()) p.then((c) => URL.revokeObjectURL(c.url)).catch(() => {});
+    this.clips.clear();
     document.removeEventListener('visibilitychange', this.onVis);
     this.el?.remove();
     this.el = null;
   }
 
   setPlaying(on) {
-    if (this.playing === on) { this.renderBar(); return; }
+    if (this.playing === on) { this.renderBar(); this.updateMedia(); return; }
     this.playing = on;
-    this.o.onListen?.(on);
+    this.o.onListen?.(on, this.engine);
     this.renderBar();
+    this.updateMedia();
   }
 
   stopSpeech() {
     this.tok += 1;
     this.waiting = null;
-    try { this.synth.cancel(); } catch { /* bỏ qua */ }
+    this.fast = true;
+    try { if (ttsSupported()) this.synth.cancel(); } catch { /* bỏ qua */ }
+    if (this.audio && !this.audio.paused) { this.ownPause = true; this.audio.pause(); }
+    this.clip = null;
   }
 
   // ---------- Nạp đoạn đọc ----------
@@ -412,7 +441,7 @@ export class Listener {
   }
 
   checkVoice(lang) {
-    if (this.warned.has(lang) || !voices.length || pickVoice(lang)) return;
+    if (this.engine !== 'device' || this.warned.has(lang) || !voices.length || pickVoice(lang)) return;
     this.warned.add(lang);
     toast(`Máy chưa có giọng ${langLabel(lang)}. Tải giọng trong phần “Chuyển văn bản thành giọng nói” của Cài đặt Android; tạm thời máy đọc bằng giọng mặc định.`);
   }
@@ -476,6 +505,8 @@ export class Listener {
       this.nextChunk();
       return;
     }
+    if (this.engine === 'cloud') { this.playCloud(); return; }
+    if (!ttsSupported()) { this.pause(); toast('Trình duyệt này không hỗ trợ đọc to'); return; }
     try { this.r.ttsShow(s); } catch { /* bỏ qua */ }
     this.o.onActivity?.();
     const u = new SpeechSynthesisUtterance(s.speak || s.text);
@@ -512,7 +543,7 @@ export class Listener {
   tickWatch() {
     if (this.timer?.mode === 'min') this.renderBar();
     const w = this.waiting;
-    if (!this.playing || this.busy || !w || w.tok !== this.tok) return;
+    if (this.engine !== 'device' || !this.playing || this.busy || !w || w.tok !== this.tok) return;
     if (Date.now() - w.at < 2500) return;
     if (this.synth.speaking || this.synth.pending) return;
     this.afterSentence();
@@ -521,11 +552,24 @@ export class Listener {
   play() {
     if (!this.active) { this.open(); return; }
     this.setPlaying(true);
+    // Giọng Google đang tạm dừng giữa đoạn: phát tiếp đúng chỗ, không phải tạo lại âm thanh.
+    if (this.engine === 'cloud' && this.clip && this.audio?.src && !this.audio.ended) {
+      this.ownPause = false;
+      this.audio.playbackRate = this.rate;
+      this.audio.play().catch(() => { this.clip = null; this.speakCurrent(); });
+      return;
+    }
     if (!this.chunk) { this.load('view').then((ok) => { if (ok && this.playing) this.speakCurrent(); }); return; }
     this.speakCurrent();
   }
 
   pause() {
+    if (this.engine === 'cloud' && this.clip) {
+      this.ownPause = true;
+      this.audio?.pause();
+      this.setPlaying(false);
+      return;
+    }
     this.stopSpeech();
     this.setPlaying(false);
   }
@@ -548,6 +592,12 @@ export class Listener {
     const changed = r !== this.rate;
     this.rate = r;
     this.renderBar();
+    if (this.engine === 'cloud') {
+      // Giọng Google: đổi tốc độ phát ngay, không tạo lại âm thanh (không tốn thêm phí).
+      if (this.audio) { this.audio.playbackRate = r; this.audio.defaultPlaybackRate = r; }
+      if (!live && changed) this.o.onRate?.(r);
+      return;
+    }
     if (live || !changed) return;
     this.o.onRate?.(r);
     // Đổi tốc độ khi đang đọc: đọc lại câu hiện tại với tốc độ mới.
@@ -606,6 +656,183 @@ export class Listener {
     this.r.ttsClear?.();
     toast('Đã nghe hết sách');
     this.o.onEnd?.();
+  }
+
+  // ---------- Giọng Google ----------
+  pickEngine() {
+    const c = this.cfg;
+    if (!c?.key) return 'device';
+    if (c.blocked) { toast(c.blockMsg || 'Đã dùng hết mức miễn phí giọng Google tháng này. Tạm dùng giọng của máy (cần bật màn hình).'); return 'device'; }
+    if (!navigator.onLine) { toast('Mất mạng: tạm dùng giọng của máy (cần bật màn hình).'); return 'device'; }
+    return 'cloud';
+  }
+
+  ensureAudio() {
+    if (this.audio) return this.audio;
+    const a = new Audio();
+    a.preload = 'auto';
+    a.addEventListener('timeupdate', () => this.onClipTime());
+    a.addEventListener('ended', () => {
+      const c = this.clip;
+      if (!c || c.tok !== this.tok) return;
+      this.idx = c.end;
+      this.clip = null;
+      if (!this.active || !this.playing) return;
+      if (this.timerDue()) { this.stopByTimer(); return; }
+      this.speakCurrent();
+    });
+    // Hệ thống tự dừng (rút tai nghe, có cuộc gọi, app khác phát nhạc) -> cập nhật nút.
+    a.addEventListener('pause', () => {
+      if (this.ownPause || a.ended || this.engine !== 'cloud') { this.ownPause = false; return; }
+      if (this.playing) this.setPlaying(false);
+    });
+    a.addEventListener('play', () => { if (this.engine === 'cloud' && this.clip && !this.playing) this.setPlaying(true); });
+    this.audio = a;
+    return a;
+  }
+
+  clipKey(lang, texts) { return `${lang}|${this.cfg?.voices?.[lang] || ''}|${texts.join('\u0001')}`; }
+
+  getClip(lang, texts) {
+    const k = this.clipKey(lang, texts);
+    if (!this.clips.has(k)) {
+      const p = (async () => {
+        if (this.cfg?.blocked) throw new CloudError('quota', this.cfg.blockMsg || 'Đã dùng hết mức miễn phí giọng Google tháng này');
+        const c = await cloudSynth({ key: this.cfg.key, voice: this.cfg.voices?.[lang], lang, texts });
+        const st = await this.o.onCloudUsage?.(c.chars);
+        if (st?.blocked) { this.cfg.blocked = true; this.cfg.blockMsg = st.blockMsg; }
+        return c;
+      })();
+      p.catch(() => this.clips.delete(k));
+      this.clips.set(k, p);
+      // Giữ khoảng 40 đoạn gần nhất.
+      while (this.clips.size > 40) {
+        const [oldK, oldP] = this.clips.entries().next().value;
+        this.clips.delete(oldK);
+        oldP.then((c) => { if (this.clip?.url !== c.url) URL.revokeObjectURL(c.url); }).catch(() => {});
+      }
+    }
+    return this.clips.get(k);
+  }
+
+  // Các câu của một đoạn âm thanh bắt đầu từ câu `start` (dừng trước câu bị cắt ngang cuối trang).
+  clipRange(ch, start, maxChars) {
+    const texts = ch.sentences.map((x) => x.speak || x.text);
+    let lim = ch.sentences.findIndex((x, i) => i >= start && x.tail);
+    if (lim < 0) lim = texts.length;
+    return { texts, lim, end: clipEnd(texts.slice(0, lim), start, maxChars) };
+  }
+
+  async playCloud() {
+    const ch = this.chunk;
+    const start = this.idx;
+    const { texts, lim, end } = this.clipRange(ch, start, this.fast ? 350 : 1500);
+    this.fast = false;
+    const tok = ++this.tok;
+    let c;
+    try { c = await this.getClip(ch.lang || 'vi', texts.slice(start, end)); } catch (e) { if (tok === this.tok) this.cloudFailed(e); return; }
+    if (tok !== this.tok || !this.active || !this.playing || this.chunk !== ch) return;
+    this.clip = { url: c.url, marks: c.marks, start, end, tok, cur: -1 };
+    const a = this.ensureAudio();
+    this.ownPause = false;
+    a.src = c.url;
+    a.defaultPlaybackRate = this.rate;
+    a.playbackRate = this.rate;
+    try { await a.play(); } catch (e) {
+      if (tok === this.tok) this.cloudFailed(new CloudError('other', 'Không phát được âm thanh'));
+      return;
+    }
+    if (tok !== this.tok) return;
+    this.updateMedia();
+    this.onClipTime();
+    this.prefetch(ch, end, lim);
+  }
+
+  // Tô câu đang đọc theo mốc thời gian; hẹn giờ tới thì dừng ở đầu câu mới.
+  onClipTime() {
+    const c = this.clip;
+    if (!c || c.tok !== this.tok || !this.audio) return;
+    const t = this.audio.currentTime + 0.05;
+    let k = 0;
+    while (k + 1 < c.marks.length && c.marks[k + 1] <= t) k += 1;
+    const i = c.start + k;
+    if (i === c.cur) return;
+    const first = c.cur < 0;
+    c.cur = i;
+    this.idx = i;
+    const s = this.chunk?.sentences[i];
+    if (s) { try { this.r.ttsShow(s); } catch { /* bỏ qua */ } }
+    this.o.onActivity?.();
+    if (!first && this.timerDue()) this.stopByTimer();
+  }
+
+  // Chuẩn bị trước đoạn âm thanh kế tiếp (trong trang/chương này, hoặc đầu trang sau với PDF).
+  async prefetch(ch, end, lim) {
+    const lang = ch.lang || 'vi';
+    try {
+      if (end < lim) {
+        const nx = this.clipRange(ch, end, 1500);
+        await this.getClip(lang, nx.texts.slice(end, nx.end));
+        return;
+      }
+      if (!this.r.ttsPeek) return;
+      const peek = await this.r.ttsPeek();
+      if (!peek?.sentences?.length || !this.active) return;
+      // Mô phỏng đúng cách setChunk ghép nửa câu cuối trang với đầu trang sau, để khoá âm thanh trùng nhau.
+      const tail = ch.sentences[lim]?.tail ? (ch.sentences[lim].speak || ch.sentences[lim].text) : '';
+      const sents = peek.sentences.map((x) => ({ text: x.text }));
+      const n = sents.length;
+      if (peek.carry && n && !END_PUNCT.test(sents[n - 1].text)) sents[n - 1].tail = true;
+      if (tail) sents[0].speak = `${tail} ${sents[0].text}`;
+      const nx = this.clipRange({ sentences: sents }, 0, 1500);
+      if (nx.end > 0) await this.getClip(peek.lang || lang, nx.texts.slice(0, nx.end));
+    } catch { /* chuẩn bị trước không được thì lúc phát sẽ tạo */ }
+  }
+
+  cloudFailed(e) {
+    const kind = e?.kind || 'other';
+    const msg = {
+      offline: 'Mất mạng: chuyển sang giọng của máy (cần bật màn hình).',
+      auth: 'Google từ chối API key giọng đọc. Tạm dùng giọng của máy; kiểm tra key trong Cài đặt.',
+      quota: `${e?.message || 'Giọng Google bị giới hạn'}. Tạm dùng giọng của máy (cần bật màn hình).`,
+    }[kind] || `Giọng Google lỗi (${e?.message || 'không rõ'}). Tạm dùng giọng của máy (cần bật màn hình).`;
+    toast(msg);
+    this.engine = 'device';
+    this.clip = null;
+    this.clearMedia();
+    if (!ttsSupported()) { this.setPlaying(false); return; }
+    this.o.onListen?.(this.playing, 'device');
+    if (this.playing) this.speakCurrent();
+  }
+
+  // Nút trên màn hình khoá / thanh thông báo (chỉ khi dùng giọng Google).
+  updateMedia() {
+    const ms = navigator.mediaSession;
+    if (!ms || this.engine !== 'cloud' || !this.active) return;
+    if (!this.mediaSet) {
+      this.mediaSet = true;
+      try {
+        ms.metadata = new MediaMetadata({ title: this.o.title || 'Đọc sách', artist: 'Nghe sách', album: 'Đọc sách' });
+        ms.setActionHandler('play', () => this.play());
+        ms.setActionHandler('pause', () => this.pause());
+        ms.setActionHandler('previoustrack', () => this.step(-1));
+        ms.setActionHandler('nexttrack', () => this.step(1));
+        ms.setActionHandler('seekbackward', () => this.step(-1));
+        ms.setActionHandler('seekforward', () => this.step(1));
+      } catch { /* trình duyệt cũ */ }
+    }
+    try { ms.playbackState = this.playing ? 'playing' : 'paused'; } catch { /* bỏ qua */ }
+  }
+
+  clearMedia() {
+    const ms = navigator.mediaSession;
+    if (!ms || !this.mediaSet) return;
+    this.mediaSet = false;
+    try {
+      ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward'].forEach((x) => ms.setActionHandler(x, null));
+      ms.metadata = null;
+      ms.playbackState = 'none';
+    } catch { /* bỏ qua */ }
   }
 
   // ---------- Hẹn giờ tắt ----------

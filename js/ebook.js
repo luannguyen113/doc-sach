@@ -416,9 +416,12 @@ export class EbookReader {
     this.tts ||= new Listener(this, {
       rate: this.o.ttsRate,
       onRate: (v) => { this.o.ttsRate = v; this.o.onTtsRate?.(v); },
-      onListen: (on) => this.o.onListen?.(on),
+      onListen: (on, engine) => this.o.onListen?.(on, engine),
       onActivity: () => this.o.onActivity?.(),
       onEnd: () => this.o.onEnd?.(),
+      title: this.o.title,
+      cloudConfig: () => this.o.ttsCloudConfig?.(),
+      onCloudUsage: (n) => this.o.onTtsCloudUsage?.(n),
     });
     this.hideChrome();
     this.tts.open(hint);

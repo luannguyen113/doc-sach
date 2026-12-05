@@ -53,6 +53,17 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Thống kê: thời gian nghe vẫn tính vào giờ đọc và streak; phiên đọc có thêm `listenSec`, màn Thống kê hiện thêm ô **giờ nghe sách** và tỷ lệ nghe/đọc.
 - Mã: `js/tts.js` (bộ điều khiển, tách câu, giọng đọc); phần lấy chữ/tô sáng/lật trang nằm trong `reader.js` và `ebook.js` (các hàm `tts*`).
 
+## Giọng Google — nghe khi tắt màn hình (v1.16.0)
+- **Cài đặt → Nghe sách → Giọng Google / Giọng của máy.** Giọng Google dùng Cloud Text-to-Speech (WaveNet tiếng Việt `vi-VN-Wavenet-A` mặc định, tiếng Anh `en-US-Wavenet-F`), cần API key (pref `ttsKey`, đồng bộ giữa các máy). Không có key / chọn Giọng của máy thì dùng giọng có sẵn như trước.
+- **Cách chạy:** mỗi lần gửi một nhóm câu (đoạn đầu sau thao tác của người dùng ~350 ký tự cho nhanh có tiếng, các đoạn sau ~1.500 ký tự, ≤ 4.500 byte) dạng SSML có `<mark>` từng câu → MP3 + mốc thời gian từng câu (`v1beta1/text:synthesize`, `enableTimePointing`). Phát bằng một thẻ `<audio>` nên Chrome Android vẫn phát khi tắt màn hình; câu đang đọc, tiến độ và lật trang đi theo mốc thời gian.
+- **Chuẩn bị trước:** đang phát đoạn nào thì tạo luôn đoạn kế tiếp; hết trang PDF thì tạo trước đầu trang sau (`Reader.ttsPeek`, lấy chữ từ textContent không cần vẽ trang, ghép nửa câu cuối trang giống hệt khi đọc thật nên dùng lại được âm thanh). EPUB: tạo trước trong cả chương.
+- **Tốc độ** đổi bằng `audio.playbackRate`, không tạo lại âm thanh. **Tạm dừng → nghe tiếp** đúng chỗ trong đoạn.
+- **Màn hình khoá** (Media Session): tên sách, Phát/Dừng, Lùi/Tiến 1 câu. Hệ thống tự dừng (rút tai nghe, cuộc gọi) thì nút trong app cập nhật theo.
+- **Không giữ màn hình sáng** khi dùng giọng Google; phiên đọc vẫn đếm giờ đọc/giờ nghe khi tắt màn hình (tính theo đồng hồ thật, `sessTick`).
+- **Chặn chi phí:** đếm ký tự tính phí (SSML trừ `<mark>`) theo tháng, lưu riêng từng máy (pref `ttsUsage:<máy>`) rồi cộng lại. Tới 3,6 triệu thì báo; tới 4 triệu (mức miễn phí WaveNet) thì tự dùng giọng của máy, trừ khi bật “Cho dùng tiếp tháng này” (pref `ttsAllowOver` = tháng).
+- **Tự về giọng của máy** khi mất mạng, key bị từ chối hoặc Google báo lỗi (có thông báo).
+- PDF: chữ để đọc giờ tính thuần từ textContent (`Reader.pageItems`, `Reader.spreadText`) cho cả trang đang hiện và trang sắp đọc; bỏ số trang/tiêu đề theo vị trí trong trang (và theo nhãn Artifact).
+
 ## Tối ưu sau review (v1.15.0)
 - **Chạm lật trang ngay** với PDF sách chữ (bỏ chạm đúp phóng to, vẫn có nút kính lúp); truyện tranh giữ chạm đúp.
 - **Bản mới:** luôn hỏi GitHub bản `sw.js` mới nhất (`updateViaCache: 'none'`), kiểm tra lại mỗi khi mở app từ nền; có bản mới thì báo kèm nút **Tải lại** (không tự tải lại).
@@ -70,6 +81,7 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - `js/bookmarks.js`: dấu trang.
 - `js/theme.js`: nền sáng/tối.
 - `js/tts.js`: nghe sách (đọc to, tốc độ, hẹn giờ).
+- `js/cloudtts.js`: giọng Google (Cloud Text-to-Speech).
 - `js/highlights.js`: lưu highlight (đồng bộ chung file ẩn trên Drive).
 - `js/ratings.js`: điểm và nhận xét khi đọc xong (đồng bộ chung file ẩn trên Drive).
 - `js/storage.js`: lưu offline (OPFS) và hàng đợi tải.

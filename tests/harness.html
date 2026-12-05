@@ -17,6 +17,13 @@ const common = {
   removeBookmarks: async (ids) => { window.marks = marks.filter((m) => !ids.includes(m.id)); },
   highlightsFor: () => [], highlights: () => [],
 };
+// ?cloud=1: dùng giọng Google (yêu cầu tới Google được run_all.py trả lời giả)
+if (new URLSearchParams(location.search).get('cloud')) {
+  window.usage = [];
+  window.cloudBlocked = false;
+  common.ttsCloudConfig = async () => ({ key: 'test-key', voices: { vi: 'vi-VN-Wavenet-A', en: 'en-US-Wavenet-F' }, blocked: window.cloudBlocked });
+  common.onTtsCloudUsage = async (n) => { usage.push(n); return { blocked: false }; };
+}
 if (kind === 'pdf') {
   const { Reader } = await import('/js/reader.js');
   const buf = await (await fetch('/tests/samples/book.pdf')).arrayBuffer();

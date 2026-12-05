@@ -417,3 +417,8 @@ body:has(.rd.tts-on .rd-tts-rate:not([hidden])) .toast { bottom: calc(210px + en
 /* v1.15.0 */
 .dl-slot { display: contents; }
 .rd.tts-on .rd-tts-btn { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* v1.16.0 — giọng Google */
+.seg button[aria-checked="true"] { background: var(--btn); color: var(--btn-text); border-color: var(--btn); }
+.tts-cloud { display: flex; flex-direction: column; gap: 8px; }
+.tts-cloud[hidden] { display: none; }
+.tts-usage .big { font-size: 20px; font-weight: 700; }
