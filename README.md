@@ -1,6 +1,6 @@
 # Đọc sách
 
-App đọc sách PDF cá nhân (PWA). Sách lấy từ Google Drive, đọc được offline, chạy trên Samsung Fold, tablet và laptop.
+App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ Google Drive, đọc được offline, chạy trên Samsung Fold, tablet và laptop.
 
 ## Giai đoạn P1 (bản này)
 - Đăng nhập Google, quét thư mục `Đọc sách/<Thể loại>/` trên Drive.
@@ -28,15 +28,26 @@ App đọc sách PDF cá nhân (PWA). Sách lấy từ Google Drive, đọc đư
 - Thẻ trong tab Ghi chép → Bài viết hiện 3 dòng đầu, chạm để xem hết. Ô tìm kiếm tìm cả trong điều tâm đắc.
 - Đồng bộ cùng bài viết (trường `note`).
 
+## Sách dàn chữ: EPUB, MOBI, PRC, AZW3 (v1.12.0)
+- Chép file vào cùng thư mục thể loại trên Drive như PDF; thẻ sách hiện thêm nhãn định dạng (vd **EPUB**).
+- Chữ tự dàn theo màn hình: màn ngoài Fold 1 cột, màn trong / tablet / laptop 2 cột. Nút **Aa**: cỡ chữ (70–220%), font có chân / không chân, giãn dòng, kiểu đọc **Lật trang** hoặc **Cuộn dọc**. Tuỳ chọn chữ dùng chung cho mọi sách và đồng bộ giữa các máy.
+- Nút **Mục lục** (hoặc chạm dòng tên chương ở dưới) để nhảy chương. Chạm cạnh trái/phải để lật, chạm giữa để hiện/ẩn thanh công cụ, vuốt ngang để lật.
+- Mở lần đầu: tải trọn file (thường 1–5 MB) rồi giữ luôn bản offline. Số byte giống nhau nên dùng 4G cũng không tốn thêm.
+- **Trang quy đổi**: 1 trang ≈ 1.500 ký tự, không đổi theo cỡ chữ hay màn hình, nên tiến độ, phiên đọc, streak và thống kê khớp giữa các máy. Vị trí đọc nhớ chính xác tới đoạn (CFI), không phụ thuộc trang.
+- Chưa có: highlight / ghi chú trong sách dàn chữ (bôi chọn chữ vẫn dùng được menu sao chép, tìm kiếm của Android). Sách có DRM (mua trên Kindle) không mở được.
+- An toàn: file sách tải trên mạng có thể chứa JavaScript; app chặn bằng CSP (`index.html`) và gỡ thẻ script trước khi hiển thị.
+
 ## Cấu trúc
 - `index.html`, `css/app.css`: giao diện.
 - `js/app.js`: thư viện, quy tắc tải theo mạng, phiên đọc, cài đặt.
-- `js/reader.js`: trình đọc (pdf.js, đọc từng phần qua range request, lớp chữ để chọn chữ, vẽ highlight).
+- `js/ebook.js`: trình đọc sách dàn chữ (foliate-js).
+- `js/reader.js`: trình đọc PDF (pdf.js, đọc từng phần qua range request, lớp chữ để chọn chữ, vẽ highlight).
 - `js/highlights.js`: lưu highlight (đồng bộ chung file ẩn trên Drive).
 - `js/ratings.js`: điểm và nhận xét khi đọc xong (đồng bộ chung file ẩn trên Drive).
 - `js/storage.js`: lưu offline (OPFS) và hàng đợi tải.
 - `js/drive.js`, `js/auth.js`, `js/sync.js`: Google Drive, đăng nhập, đồng bộ.
 - `sw.js`: service worker để app mở được khi offline.
 - `vendor/pdfjs`: pdf.js 6.5.438 (Apache-2.0, xem `vendor/pdfjs/LICENSE`).
+- `vendor/foliate`: foliate-js (MIT, xem `vendor/foliate/LICENSE` và `VERSION.txt`), chỉ gồm các file cần cho EPUB/MOBI.
 
 Không cần build: đây là các file tĩnh, đăng bằng GitHub Pages.

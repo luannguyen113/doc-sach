@@ -73,6 +73,27 @@ export async function removeLocal(id) {
   emit();
 }
 
+// Lưu cả file đã có sẵn trong bộ nhớ (sách dàn chữ nhỏ, đã tải trọn để mở) thành bản offline, khỏi tải lại.
+export async function saveLocal(id, blob) {
+  try {
+    if (opfsWritable === null) opfsWritable = await canWriteOPFS();
+    if (opfsWritable) {
+      const d = await booksDir();
+      const fh = await d.getFileHandle(`${id}.pdf`, { create: true });
+      const w = await fh.createWritable();
+      await w.write(blob);
+      await w.close();
+      await db.set('kv', `local:${id}`, { size: blob.size, at: Date.now(), where: 'opfs' });
+    } else {
+      await db.set('files', id, blob);
+      await db.set('kv', `local:${id}`, { size: blob.size, at: Date.now(), where: 'idb' });
+    }
+    downloads.set(id, { status: 'done', received: blob.size, total: blob.size });
+    emit();
+    return true;
+  } catch { return false; }
+}
+
 export async function removeAllLocal() {
   for (const id of await localIds()) await removeLocal(id);
 }

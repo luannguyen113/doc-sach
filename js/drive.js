@@ -39,7 +39,18 @@ async function list(query, fields, space = 'drive') {
   return out;
 }
 
-// Quét thư mục gốc: mỗi thư mục con là một thể loại; PDF nằm thẳng trong thư mục gốc thuộc "Khác".
+const BOOK_EXT = ['pdf', 'epub', 'mobi', 'prc', 'azw3', 'azw'];
+// Định dạng của file sách theo đuôi tên (ưu tiên) hoặc kiểu MIME; không phải sách thì trả về null.
+export function bookFormat(x) {
+  const ext = (x.fileExtension || (x.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
+  if (BOOK_EXT.includes(ext)) return ext;
+  if (x.mimeType === 'application/pdf') return 'pdf';
+  if (x.mimeType === 'application/epub+zip') return 'epub';
+  if (x.mimeType === 'application/x-mobipocket-ebook') return 'mobi';
+  return null;
+}
+
+// Quét thư mục gốc: mỗi thư mục con là một thể loại; sách nằm thẳng trong thư mục gốc thuộc "Khác".
 export async function scanLibrary(rootName) {
   const roots = await list(
     `name='${q(rootName)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
@@ -53,17 +64,20 @@ export async function scanLibrary(rootName) {
   );
   const folders = [{ id: root.id, name: 'Khác' }, ...subs];
   const results = await Promise.all(folders.map(async (f) => {
+    // Lấy mọi file (không lấy thư mục) rồi lọc theo đuôi: PDF + sách dàn chữ (EPUB, MOBI, PRC, AZW3).
+    // File .prc/.mobi trên Drive thường không có kiểu MIME chuẩn nên không lọc bằng mimeType được.
     const files = await list(
-      `'${f.id}' in parents and mimeType='application/pdf' and trashed=false`,
-      'id,name,size,modifiedTime,thumbnailLink',
+      `'${f.id}' in parents and mimeType!='application/vnd.google-apps.folder' and trashed=false`,
+      'id,name,size,modifiedTime,thumbnailLink,mimeType,fileExtension',
     );
-    return files.map((x) => ({
+    return files.map((x) => ({ x, format: bookFormat(x) })).filter((o) => o.format).map(({ x, format }) => ({
       id: x.id,
       name: x.name,
       size: Number(x.size) || 0,
       modifiedTime: x.modifiedTime,
       thumb: x.thumbnailLink || null,
       genre: f.name,
+      format,
     }));
   }));
   return { books: results.flat(), scannedAt: Date.now() };

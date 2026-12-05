@@ -27,6 +27,8 @@ const P = {
   marker: '<path d="M14 4l6 6-8 8-6-6z"/><path d="M6 12l-2 6h6"/><path d="M4 21h16"/>',
   note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/><path d="M8 9h8M8 12h5"/>',
   tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
+  toc: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+  font: '<path d="M3 19l5-14 5 14"/><path d="M5 14h6"/><path d="M15 19v-5.5a3 3 0 016 0V19"/><path d="M15 16h6"/>',
 };
 
 export function icon(name, size = 22) {
@@ -84,7 +86,7 @@ export function toast(text, action) {
 
 // Tách tên bộ & số tập: "Ninku2nd-V6.pdf" -> { series: "Ninku2nd", vol: 6 }
 export function parseName(name) {
-  const base = name.replace(/\.pdf$/i, '').trim();
+  const base = name.replace(/\.(pdf|epub|mobi|prc|azw3?)$/i, '').trim();
   const m = base.match(/^(.*?)[\s._-]*(?:v|vol|volume|tập|tap|t)\.?\s*0*(\d{1,4})$/i);
   if (m && m[1].trim()) return { series: m[1].trim(), vol: Number(m[2]), title: base };
   return { series: null, vol: null, title: base };

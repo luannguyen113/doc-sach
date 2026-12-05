@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#F7F8FA" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0E0F11" media="(prefers-color-scheme: dark)">
-  <meta name="description" content="App đọc sách PDF cá nhân">
+  <meta name="description" content="App đọc sách cá nhân (PDF, EPUB, MOBI, PRC)">
+  <!-- Chặn mã JavaScript nằm trong file sách (EPUB/MOBI tải trên mạng): chỉ chạy mã của app và thư viện đăng nhập Google. -->
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' https://accounts.google.com 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'">
   <title>Đọc sách</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">

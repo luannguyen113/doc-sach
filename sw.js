@@ -1,15 +1,17 @@
 // Service worker: lưu vỏ app để mở được khi offline. Sách lưu riêng trong bộ nhớ của app (OPFS), không qua đây.
-const VERSION = 'v1.11.0';
+const VERSION = 'v1.12.0';
 const SHELL = `shell-${VERSION}`;
-const VENDOR = 'vendor-pdfjs-6.5.438';
+const VENDOR = 'vendor-pdfjs-6.5.438-foliate-78914ae';
 
 const SHELL_FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/config.js', './js/db.js', './js/auth.js', './js/drive.js',
-  './js/storage.js', './js/sync.js', './js/reader.js', './js/ui.js', './js/articles.js', './js/stats.js', './js/paper.js', './js/highlights.js', './js/podcast.js', './js/ratings.js',
+  './js/storage.js', './js/sync.js', './js/reader.js', './js/ui.js', './js/articles.js', './js/stats.js', './js/paper.js', './js/highlights.js', './js/podcast.js', './js/ratings.js', './js/ebook.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
-const VENDOR_FILES = ['./vendor/pdfjs/pdf.min.mjs', './vendor/pdfjs/pdf.worker.min.mjs'];
+const FOLIATE = ['view.js', 'epubcfi.js', 'progress.js', 'overlayer.js', 'text-walker.js', 'paginator.js', 'fixed-layout.js',
+  'epub.js', 'mobi.js', 'fb2.js', 'comic-book.js', 'vendor/zip.js', 'vendor/fflate.js'].map((f) => `./vendor/foliate/${f}`);
+const VENDOR_FILES = ['./vendor/pdfjs/pdf.min.mjs', './vendor/pdfjs/pdf.worker.min.mjs', ...FOLIATE];
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -33,7 +35,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return; // Google API & đăng nhập đi thẳng ra mạng
 
   if (url.pathname.includes('/vendor/')) {
-    // Thư viện pdf.js: lấy từ bộ nhớ đệm trước, chưa có thì tải rồi lưu lại.
+    // Thư viện pdf.js, foliate-js: lấy từ bộ nhớ đệm trước, chưa có thì tải rồi lưu lại.
     e.respondWith((async () => {
       const cache = await caches.open(VENDOR);
       const hit = await cache.match(req, { ignoreSearch: true });

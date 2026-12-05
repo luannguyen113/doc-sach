@@ -2,10 +2,10 @@
 import { CONFIG } from './config.js';
 import { db } from './db.js';
 import * as auth from './auth.js';
-import { scanLibrary, readRange, AuthError } from './drive.js';
+import { scanLibrary, readRange, fetchMedia, AuthError } from './drive.js';
 import {
   netType, onNetChange, localFile, localIds, removeLocal, removeAllLocal, requestPersist, storageUsage,
-  downloads, onDownloads, enqueue, cancelDownload, onNetworkChanged,
+  downloads, onDownloads, enqueue, cancelDownload, onNetworkChanged, saveLocal,
 } from './storage.js';
 import { syncNow, scheduleSync, onSynced, lastSyncAt, getPref, setPref } from './sync.js';
 import { Reader } from './reader.js';
@@ -26,6 +26,8 @@ import {
 import { loadRatings, saveRating, markPending, deleteRating, ratingOf, rKey } from './ratings.js';
 
 const app = document.getElementById('app');
+// Ảnh bìa từ mạng lỗi thì bỏ đi để hiện chữ thay thế (không dùng onerror nội tuyến vì CSP chặn).
+document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
 
 const S = {
   books: [],
@@ -191,6 +193,11 @@ function nextVolume(b) {
 }
 
 const isFinished = (id) => Boolean(S.progress[id]?.finished);
+// Sách dàn chữ (EPUB, MOBI, PRC, AZW3) mở bằng trình đọc riêng; thư viện cũ chưa có `format` thì coi là PDF.
+const REFLOW = ['epub', 'mobi', 'prc', 'azw3', 'azw'];
+const fmtOf = (b) => b?.format || 'pdf';
+const isReflow = (b) => REFLOW.includes(fmtOf(b));
+const pctOf = (p) => (typeof p.fraction === 'number' ? Math.round(p.fraction * 100) : Math.round((p.last / p.total) * 100));
 
 // Danh sách cần có offline: sách đang đọc gần đây (chưa xong) + tập kế tiếp của bộ.
 function offlineTargets() {
@@ -403,7 +410,7 @@ function cover(b, cls = 'cover') {
   const x = info(b);
   const label = x.vol ? `V${x.vol}` : x.title.slice(0, 2);
   if (url) return `<img class="${cls}" src="${url}" alt="" loading="lazy">`;
-  if (b.thumb && netType() !== 'offline') return `<span class="${cls} ph"><img src="${esc(b.thumb)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()"><span>${esc(label)}</span></span>`;
+  if (b.thumb && netType() !== 'offline') return `<span class="${cls} ph"><img src="${esc(b.thumb)}" alt="" referrerpolicy="no-referrer" loading="lazy" data-fallback><span>${esc(label)}</span></span>`;
   return `<span class="${cls} ph"><span>${esc(label)}</span></span>`;
 }
 
@@ -411,7 +418,7 @@ function progressText(b) {
   const p = S.progress[b.id];
   if (!p) return 'Chưa đọc';
   if (p.finished) return 'Đã đọc xong';
-  return `Trang ${p.page} / ${p.total} · ${Math.round((p.last / p.total) * 100)}%`;
+  return `Trang ${p.page} / ${p.total} · ${pctOf(p)}%`;
 }
 
 function bar(pct) {
@@ -457,7 +464,7 @@ function renderLibrary() {
   const cont = usePaper ? null : contPdf;
   const contHtml = usePaper ? paperContinueCard(contPaper) : cont ? (() => {
     const p = S.progress[cont.id];
-    const pct = p ? Math.round((p.last / p.total) * 100) : 0;
+    const pct = p ? pctOf(p) : 0;
     return `<section aria-label="Đọc tiếp"><h2 class="h2">Đọc tiếp</h2>
       <div class="card cont">
         <a href="#/read/${encodeURIComponent(cont.id)}" class="cont-link" aria-label="Đọc tiếp ${esc(displayTitle(cont))}">${cover(cont, 'cover lg')}</a>
@@ -500,7 +507,7 @@ function renderLibrary() {
     }).join('');
 
   const empty = !S.books.length && !activePaper(S.paper).length && !S.scanning && !S.libError && !S.needAuth
-    ? `<div class="card empty"><p>Chưa có sách. Hãy chép file PDF vào <strong>${esc(S.settings.rootFolder)}/&lt;Thể loại&gt;/</strong> trên Google Drive rồi kéo xuống để làm mới.</p><button type="button" class="btn" data-action="refresh">Quét lại</button></div>` : '';
+    ? `<div class="card empty"><p>Chưa có sách. Hãy chép file PDF, EPUB, MOBI hoặc PRC vào <strong>${esc(S.settings.rootFolder)}/&lt;Thể loại&gt;/</strong> trên Google Drive rồi kéo xuống để làm mới.</p><button type="button" class="btn" data-action="refresh">Quét lại</button></div>` : '';
 
   app.innerHTML = `
     <div class="page">
@@ -548,7 +555,7 @@ function paperCover(b, cls) {
   const local = S.covers.get(b.id);
   if (local) return `<img class="${cls}" src="${local}" alt="" loading="lazy">`;
   if (b.coverFileId && !S.coverLoading?.has(b.id)) loadPaperCover(b);
-  if (b.cover && netType() !== 'offline') return `<span class="${cls} ph"><img src="${esc(b.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"><span>${icon('book', 18)}</span></span>`;
+  if (b.cover && netType() !== 'offline') return `<span class="${cls} ph"><img src="${esc(b.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback><span>${icon('book', 18)}</span></span>`;
   return `<span class="${cls} ph"><span>${icon('book', 18)}</span></span>`;
 }
 
@@ -1147,12 +1154,12 @@ function seriesCard(g) {
 
 function bookRow(b, inSeries) {
   const p = S.progress[b.id];
-  const pct = p ? Math.round((p.last / p.total) * 100) : 0;
+  const pct = p ? pctOf(p) : 0;
   return `<div class="row">
     <a class="row-link" href="#/read/${encodeURIComponent(b.id)}">
       ${cover(b, 'cover sm')}
       <span class="row-text"><span class="t">${esc(inSeries ? `Tập ${b.vol}` : b.title)}</span>
-      <span class="muted sm tnum">${esc(progressText(b))} · ${fmtMB(b.size)}</span>
+      <span class="muted sm tnum">${esc(progressText(b))} · ${fmtMB(b.size)}${isReflow(b) ? ` · ${fmtOf(b).toUpperCase()}` : ''}</span>
       ${p && !p.finished ? bar(pct) : ''}</span>
     </a>
     <span class="badges">${inSeries ? '' : rateBadge('pdf', b.id, pdfTarget(b).key, Boolean(p?.finished))}${offlineBadge(b, false)}</span>
@@ -1170,7 +1177,7 @@ function renderWelcome() {
     <div class="page welcome">
       <main class="main center">
         <h1>Đọc sách</h1>
-        <p class="muted">Đọc PDF từ Google Drive, đọc được offline, theo dõi thói quen đọc.</p>
+        <p class="muted">Đọc PDF, EPUB, MOBI, PRC từ Google Drive, đọc được offline, theo dõi thói quen đọc.</p>
         <button type="button" class="btn primary lg" data-action="signin">Đăng nhập Google</button>
         <p class="muted xs">Lần đầu, Google có thể báo “Google chưa xác minh ứng dụng này”. Bấm <strong>Nâng cao → Tiếp tục</strong>, vì đây là app riêng của bạn.</p>
         ${netType() === 'offline' ? '<p class="banner">Đang offline – cần mạng để đăng nhập lần đầu.</p>' : ''}
@@ -1834,7 +1841,7 @@ function renderStats() {
         <div class="segs" style="grid-template-columns:repeat(${vols.length},minmax(0,1fr))">${vols.map((v) => `<i class="${isFinished(v.id) ? 'done' : S.progress[v.id] ? 'cur' : ''}" title="Tập ${v.vol}"></i>`).join('')}</div></div>`);
     } else {
       const p = S.progress[b.id];
-      const pct = Math.round((p.last / p.total) * 100);
+      const pct = pctOf(p);
       rows.push(`<div class="gbar"><div class="gbar-head"><span>${esc(x.title)}</span><span class="muted tnum">${pct}%</span></div>${bar(pct)}</div>`);
     }
     if (rows.length >= 6) break;
@@ -1902,6 +1909,7 @@ async function openBook(id) {
   const b = bookById(id);
   if (!b) { location.hash = '#/'; toast('Không tìm thấy sách'); return; }
   S.readingId = id;
+  if (isReflow(b)) { openEbook(b); return; }
   const x = info(b);
   const kind = (await getPref(`kind:${x.key}`)) || (isMangaGenre(b.genre) ? 'manga' : 'text');
   const dir = (await getPref(`dir:${x.key}`)) || (kind === 'manga' ? 'rtl' : 'ltr');
@@ -1968,6 +1976,71 @@ async function openBook(id) {
   }
 }
 
+// Mở sách dàn chữ (EPUB, MOBI, PRC, AZW3). File nhỏ nên luôn tải trọn rồi mới mở; tải xong thì giữ luôn bản offline
+// (số byte đã tải như nhau nên không tốn thêm dữ liệu 4G).
+async function openEbook(b) {
+  const id = b.id;
+  const p = S.progress[id];
+  S.jump = null;
+  app.innerHTML = '<div class="reader-host"></div>';
+  const host = app.querySelector('.reader-host');
+  let mod;
+  try { mod = await import('./ebook.js'); } catch {
+    host.innerHTML = '<div class="card empty"><p>Không tải được trình đọc EPUB. Kiểm tra mạng rồi mở lại.</p><a class="btn" href="#/">Về thư viện</a></div>';
+    return;
+  }
+  if (S.readingId !== id) return;
+  const style = (await getPref('reflow')) || null;
+  const reader = new mod.EbookReader(host, {
+    title: displayTitle(b),
+    subtitle: b.genre,
+    style,
+    startCfi: p && !p.finished ? p.cfi || null : null,
+    startFraction: p && !p.finished && !p.cfi && p.total ? (p.page - 1) / p.total : 0,
+    onPosition: (pos) => savePosition(b, pos),
+    onActivity: sessActivity,
+    onStyleChange: (st) => setPref('reflow', st),
+    onEnd: () => onReachEnd(b),
+  });
+  S.reader = reader;
+  sessActivity();
+  const retry = () => { closeReader(); openBook(id); };
+  let file = await localFile(id);
+  if (!file) {
+    if (netType() === 'offline') { reader.showMsg('Sách này chưa tải về máy và đang offline.', 'Về thư viện', () => { location.hash = '#/'; }); return; }
+    if (!(await auth.getToken())) { reader.showMsg('Cần kết nối lại Google Drive để mở sách chưa tải.', 'Kết nối lại', async () => { await signIn(); retry(); }); return; }
+    reader.showMsg(`Đang tải sách (${fmtMB(b.size)})…`);
+    try {
+      file = await (await fetchMedia(id, 0)).blob();
+    } catch (e) {
+      if (S.reader !== reader) return;
+      if (e instanceof AuthError) reader.showMsg('Phiên Google đã hết hạn.', 'Kết nối lại', async () => { await signIn(); retry(); });
+      else reader.showMsg('Không tải được sách. Kiểm tra mạng rồi thử lại.', 'Thử lại', retry);
+      return;
+    }
+    if (S.reader !== reader) return;
+    saveLocal(id, file).then((ok) => { if (ok) { S.local.add(id); updateReaderStatus(); } });
+  }
+  updateReaderStatus();
+  try {
+    await reader.open(new File([file], b.name, { type: file.type || '' }));
+    if (S.reader === reader && !S.covers.has(id)) makeEbookCover(reader, id);
+  } catch (e) {
+    if (S.reader !== reader) return;
+    reader.showMsg('Không mở được sách này. File có thể bị khoá bản quyền (DRM, thường gặp với sách mua trên Kindle) hoặc bị hỏng.', 'Về thư viện', () => { location.hash = '#/'; });
+  }
+}
+
+async function makeEbookCover(reader, id) {
+  try {
+    const blob = await reader.getCover();
+    if (!blob) return;
+    const small = await shrinkImage(blob, 240, 0.8);
+    await db.set('covers', id, small);
+    S.covers.set(id, URL.createObjectURL(small));
+  } catch { /* bỏ qua */ }
+}
+
 // Ở trang cuối mà vẫn lật tiếp: truyện tranh có tập sau → mở tập sau; vừa đọc xong → hỏi đánh giá;
 // truyện tranh hết bộ → báo kết thúc.
 function onReachEnd(b) {
@@ -1992,20 +2065,20 @@ function updateReaderStatus() {
   if (d.kind === 'local') st = 'Đã tải offline';
   else if (d.kind === 'downloading') st = `Đang tải offline ${d.pct}%`;
   else if (netType() === 'offline') st = 'Offline';
-  else if (netType() === 'cellular') st = '4G · chỉ tải trang đang đọc';
+  else if (netType() === 'cellular') st = isReflow(b) ? '4G' : '4G · chỉ tải trang đang đọc';
   else st = 'Đọc trực tuyến';
   S.reader.setStatus(`${b.genre} · ${st}`);
 }
 
 async function savePosition(b, pos) {
-  sessPage(pos.page);
-  if (pos.last !== pos.page) sessPage(pos.last);
+  for (let n = pos.page; n <= pos.last && n - pos.page < 20; n += 1) sessPage(n);
   const prev = S.progress[b.id];
   if (pos.finished && !prev?.finished) queuePdfFinished(b);
   const finished = pos.finished || Boolean(prev?.finished); // đã đọc xong thì giữ trạng thái xong
   const now = Date.now();
   const finishedAt = finished ? (prev?.finishedAt || (prev?.finished ? prev.updatedAt : now)) : null;
   const rec = { page: pos.page, last: pos.last, total: pos.total, finished, finishedAt, updatedAt: now, name: b.name, genre: b.genre };
+  if (pos.cfi) { rec.cfi = pos.cfi; rec.fraction = pos.fraction; } // sách dàn chữ: nhớ đúng đoạn đang đọc
   S.progress[b.id] = rec;
   await db.set('progress', b.id, rec);
   scheduleSync(8000);
