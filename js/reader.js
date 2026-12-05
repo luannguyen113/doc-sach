@@ -1,7 +1,7 @@
 // Trình đọc PDF: 2 chế độ (Sách chữ / Truyện tranh), 1 hoặc 2 trang, lật phải→trái, đọc từng phần.
 // Mỗi trang = khung .rd-pg gồm: ảnh trang (canvas) + lớp highlight + lớp chữ trong suốt (để chọn chữ, highlight, tìm Google).
 import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
-import { esc, icon, toast } from './ui.js';
+import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml } from './ui.js';
 
 const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.mjs';
@@ -42,7 +42,8 @@ export class Reader {
   /**
    * o: { title, subtitle, kind: 'manga'|'text', dir: 'rtl'|'ltr', layout: 'auto'|'single'|'double',
    *      coverAlone: bool, startPage, onPosition(pos), onActivity(), onPrefChange(key, value),
-   *      highlightsFor(page) -> [{ id, rects }], onSelection(action, { page, text, rects }), onHighlightTap(id), flashId }
+   *      highlightsFor(page) -> [{ id, rects }], onSelection(action, { page, text, rects }), onHighlightTap(id), flashId,
+   *      bookmarks() -> [{ id, page, label }], addBookmark({ page, fraction, label }), removeBookmarks(ids) }
    */
   constructor(host, o) {
     this.host = host;
@@ -69,6 +70,7 @@ export class Reader {
           <a class="icon-btn" href="#/" aria-label="Về thư viện">${icon('back')}</a>
           <div class="rd-title"><strong>${esc(o.title)}</strong><span class="rd-sub">${esc(o.subtitle || '')}</span></div>
           <button type="button" class="chip rd-dir" aria-label="Đổi hướng lật"></button>
+          <button type="button" class="icon-btn rd-bm" aria-label="Dấu trang" aria-pressed="false">${icon('bookmark')}</button>
           <button type="button" class="icon-btn rd-zoom" aria-label="Phóng to">${icon('zoom')}</button>
           <button type="button" class="icon-btn rd-more" aria-label="Tuỳ chọn đọc" aria-expanded="false">${icon('more')}</button>
         </header>
@@ -84,8 +86,9 @@ export class Reader {
             <button type="button" data-layout="single">1 trang</button>
             <button type="button" data-layout="double">2 trang</button>
           </div>
+          ${themeSegHtml()}
           <label class="switch-row"><span>Trang bìa đứng riêng khi xem 2 trang</span><input type="checkbox" class="rd-cover"></label>
-          <button type="button" class="btn ghost rd-goto-btn">Tới trang…</button>
+          <div class="inline-btns"><button type="button" class="btn ghost rd-goto-btn">Tới trang…</button><button type="button" class="btn ghost rd-bms-btn">Dấu trang…</button></div>
         </div>
         </div>
         <div class="rd-stage" tabindex="0" aria-label="Trang sách">
@@ -127,6 +130,7 @@ export class Reader {
     this.btnMore = $('.rd-more');
     this.coverBox = $('.rd-cover');
     this.selBar = $('.rd-selbar');
+    this.btnBm = $('.rd-bm');
     this.applyChrome();
   }
 
@@ -145,6 +149,7 @@ export class Reader {
     this.panel.querySelectorAll('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === o.kind)));
     this.panel.querySelectorAll('[data-layout]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.layout === o.layout)));
     this.coverBox.checked = o.coverAlone;
+    markThemeSeg(this.panel);
     this.btnZoom.setAttribute('aria-label', this.z > 1 ? 'Thu nhỏ' : 'Phóng to');
     this.btnZoom.innerHTML = icon(this.z > 1 ? 'zoomout' : 'zoom');
   }
@@ -303,6 +308,7 @@ export class Reader {
       if (resetScroll) this.stage.scrollTo(0, 0);
       const last = spread[spread.length - 1];
       this.o.onPosition?.({ page: spread[0], last, total: this.total, finished: last >= this.total });
+      this.refreshBookmarks();
       setTimeout(() => { if (seq === this.seq) this.prefetch(spread); }, 150);
     } catch (e) {
       clearTimeout(loadingTimer);
@@ -490,6 +496,64 @@ export class Reader {
     this.hideTimer = setTimeout(() => this.hideChrome(), ms);
   }
 
+  // ---------- Dấu trang ----------
+  // Trang đang xem (1 hoặc 2 trang) có dấu trang nào không.
+  currentBookmarks() {
+    const sp = this.spreadFor(this.page);
+    const a = sp[0];
+    const b = sp[sp.length - 1];
+    return (this.o.bookmarks?.() || []).filter((m) => m.page >= a && m.page <= b);
+  }
+  refreshBookmarks() {
+    if (!this.btnBm) return;
+    const on = this.currentBookmarks().length > 0;
+    this.btnBm.setAttribute('aria-pressed', String(on));
+    this.btnBm.setAttribute('aria-label', on ? 'Bỏ dấu trang' : 'Đánh dấu trang này');
+  }
+  async toggleBookmark() {
+    if (!this.total) return;
+    const cur = this.currentBookmarks();
+    if (cur.length) {
+      await this.o.removeBookmarks?.(cur.map((m) => m.id));
+      toast('Đã bỏ dấu trang');
+    } else {
+      const page = this.spreadFor(this.page)[0];
+      await this.o.addBookmark?.({ page, fraction: page / this.total, label: `Trang ${page}` });
+      toast(`Đã đánh dấu trang ${page}`);
+    }
+    this.refreshBookmarks();
+  }
+  openBookmarks() {
+    document.querySelector('dialog.rd-bms')?.remove();
+    const dlg = document.createElement('dialog');
+    dlg.className = 'sheet rd-bms';
+    dlg.setAttribute('aria-label', 'Dấu trang');
+    const draw = () => {
+      dlg.innerHTML = `<div class="sheet-body">
+        <h2 class="sheet-title">Dấu trang</h2>
+        ${bookmarkListHtml(this.o.bookmarks?.() || [])}
+        <div class="sheet-actions"><button type="button" class="btn ghost" data-x="close">Đóng</button></div>
+      </div>`;
+    };
+    draw();
+    document.body.appendChild(dlg);
+    dlg.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-x="close"]')) { dlg.close(); return; }
+      const del = e.target.closest('[data-bm-del]');
+      if (del) { await this.o.removeBookmarks?.([del.dataset.bmDel]); draw(); this.refreshBookmarks(); return; }
+      const go = e.target.closest('[data-bm]');
+      if (go) {
+        const m = (this.o.bookmarks?.() || []).find((x) => x.id === go.dataset.bm);
+        dlg.close();
+        this.panel.hidden = true;
+        this.btnMore.setAttribute('aria-expanded', 'false');
+        if (m) this.goTo(m.page);
+      }
+    });
+    dlg.addEventListener('close', () => { dlg.remove(); this.stage.focus({ preventScroll: true }); });
+    dlg.showModal();
+  }
+
   // ---------- Tới trang ----------
   openGoto() {
     document.querySelector('dialog.rd-goto')?.remove();
@@ -591,6 +655,9 @@ export class Reader {
     }, sig);
     this.label.addEventListener('click', () => this.openGoto(), sig);
     this.root.querySelector('.rd-goto-btn').addEventListener('click', () => this.openGoto(), sig);
+    this.root.querySelector('.rd-bms-btn').addEventListener('click', () => this.openBookmarks(), sig);
+    this.btnBm.addEventListener('click', () => this.toggleBookmark(), sig);
+    window.addEventListener('themechange', () => markThemeSeg(this.panel), sig);
     // Đang thao tác trên thanh thì không tự ẩn
     for (const el of [this.head, this.foot]) {
       el.addEventListener('pointerdown', () => { if (this.panel.hidden) this.armHide(6000); }, sig);
@@ -607,6 +674,7 @@ export class Reader {
         this.o.onPrefChange?.('dir', this.o.dir);
       }
       if (b.dataset.layout) this.setOption('layout', b.dataset.layout);
+      if (b.dataset.themeSet) { window.setTheme?.(b.dataset.themeSet); markThemeSeg(this.panel); }
     }, sig);
     this.coverBox.addEventListener('change', () => this.setOption('coverAlone', this.coverBox.checked), sig);
     this.slider.addEventListener('change', () => this.goTo(Number(this.slider.value)), sig);
@@ -728,6 +796,7 @@ export class Reader {
     this.closed = true;
     clearTimeout(this.hideTimer);
     document.querySelector('dialog.rd-goto')?.remove();
+    document.querySelector('dialog.rd-bms')?.remove();
     this.ac?.abort();
     this.ro?.disconnect();
     this.cache.forEach((p) => p.then(freeCanvas).catch(() => {}));

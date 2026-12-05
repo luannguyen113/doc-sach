@@ -9,7 +9,7 @@ import {
 } from './storage.js';
 import { syncNow, scheduleSync, onSynced, lastSyncAt, getPref, setPref } from './sync.js';
 import { Reader } from './reader.js';
-import { esc, icon, fmtMB, fmtTime, dayKey, toast, parseName } from './ui.js';
+import { esc, icon, fmtMB, fmtTime, dayKey, toast, parseName, themeSegHtml, markThemeSeg } from './ui.js';
 import {
   loadArticles, upsertArticle, deleteArticle, restoreArticle, activeList, tagCounts,
   extractUrl, cleanUrl, titleFromUrl, normTag, isPodcastUrl, isPodcast, showNames,
@@ -24,6 +24,7 @@ import {
   readPageText, splitSentences,
 } from './paper.js';
 import { loadRatings, saveRating, markPending, deleteRating, ratingOf, rKey } from './ratings.js';
+import { loadBookmarks, addBookmark, deleteBookmarks, bookmarksOf } from './bookmarks.js';
 
 const app = document.getElementById('app');
 // Ảnh bìa từ mạng lỗi thì bỏ đi để hiện chữ thay thế (không dùng onerror nội tuyến vì CSP chặn).
@@ -55,10 +56,11 @@ const S = {
   paper: {},
   highlights: {},
   ratings: {},
+  bookmarks: {},
   pendingRate: null, // sách vừa đọc xong, chờ hỏi đánh giá khi rời trình đọc: { target, askLast }
   hlTag: '',
   hlQuery: '',
-  jump: null, // mở sách tới đúng trang của một highlight: { id, page, flashId }
+  jump: null, // mở sách tới đúng chỗ của một highlight: { id, page, flashId, cfi }
 };
 
 // ---------------- Khởi động ----------------
@@ -79,6 +81,7 @@ async function boot() {
   S.paper = await loadPaper();
   S.highlights = await loadHighlights();
   S.ratings = await loadRatings();
+  S.bookmarks = await loadBookmarks();
   const gk = await getPref('geminiKey');
   if (gk != null && !S.settings.geminiKey) S.settings.geminiKey = gk;
   if (settings) S.settings = { ...S.settings, ...settings };
@@ -152,7 +155,9 @@ async function reloadFromDb() {
   S.paper = await loadPaper();
   S.highlights = await loadHighlights();
   S.ratings = await loadRatings();
+  S.bookmarks = await loadBookmarks();
   S.reader?.refreshHighlights();
+  S.reader?.refreshBookmarks?.();
   const gk = await getPref('geminiKey');
   if (gk != null) S.settings.geminiKey = gk;
   runPolicy();
@@ -1503,7 +1508,7 @@ function openHighlightFromList(id) {
     return;
   }
   if (!bookById(h.bookId)) { toast('Sách này không còn trong thư mục Drive. Highlight vẫn được giữ lại.'); return; }
-  S.jump = { id: h.bookId, page: h.page, flashId: h.id };
+  S.jump = { id: h.bookId, page: h.page, flashId: h.id, cfi: h.cfi || null };
   location.hash = `#/read/${encodeURIComponent(h.bookId)}`;
 }
 
@@ -1534,7 +1539,8 @@ function onReaderSelection(b, action, sel) {
     navigator.clipboard?.writeText(text).then(() => toast('Đã sao chép'), () => toast('Không sao chép được'));
     return;
   }
-  const draft = { bookId: b.id, bookTitle: displayTitle(b), genre: b.genre, page: sel.page, text, rects: sel.rects, note: '', tags: [] };
+  const draft = { bookId: b.id, bookTitle: displayTitle(b), genre: b.genre, page: sel.page, text, rects: sel.rects, note: '', tags: [],
+    ...(sel.cfi ? { cfi: sel.cfi, source: 'epub' } : {}) };
   if (action === 'note') { openHighlightEditor(draft); return; }
   if (action === 'highlight') {
     saveHighlight(draft).then(async (rec) => {
@@ -1865,6 +1871,10 @@ async function renderSettings() {
       <header class="top"><div class="top-left"><a class="icon-btn" href="#/" aria-label="Về thư viện">${icon('back')}</a><h1>Cài đặt</h1></div></header>
       <main class="main">
         <section class="card form">
+          ${themeSegHtml()}
+          <p class="muted xs">Riêng từng máy. Nền tối thì trang PDF sách chữ được đảo màu (chữ sáng trên nền đen); truyện tranh giữ nguyên màu.</p>
+        </section>
+        <section class="card form">
           <label for="root">Thư mục sách trên Google Drive</label>
           <div class="inline"><input id="root" type="text" value="${esc(S.settings.rootFolder)}" autocomplete="off"><button type="button" class="btn" data-action="save-root">Lưu & quét lại</button></div>
           <p class="muted xs">Mỗi thư mục con là một thể loại, ví dụ “${esc(S.settings.rootFolder)}/Truyện tranh”.</p>
@@ -1896,10 +1906,20 @@ async function renderSettings() {
         <p class="muted xs center">Đọc sách · phiên bản ${CONFIG.version}</p>
       </main>
     </div>`;
+  markThemeSeg(app);
 }
 
 async function saveSettings() {
   await db.set('kv', 'settings', S.settings);
+}
+
+// Dấu trang: các hàm truyền cho trình đọc (dùng chung PDF và sách dàn chữ).
+function bookmarkHooks(id) {
+  return {
+    bookmarks: () => bookmarksOf(S.bookmarks, id),
+    addBookmark: async (rec) => { await addBookmark({ ...rec, bookId: id }); S.bookmarks = await loadBookmarks(); },
+    removeBookmarks: async (ids) => { await deleteBookmarks(ids); S.bookmarks = await loadBookmarks(); },
+  };
 }
 
 // ---------------- Mở sách ----------------
@@ -1933,6 +1953,7 @@ async function openBook(id) {
     onSelection: (action, sel) => onReaderSelection(b, action, sel),
     onHighlightTap: (hid) => openHighlightEditor(S.highlights[hid]),
     onEnd: () => onReachEnd(b),
+    ...bookmarkHooks(id),
   });
   S.reader = reader;
   sessActivity();
@@ -1981,6 +2002,7 @@ async function openBook(id) {
 async function openEbook(b) {
   const id = b.id;
   const p = S.progress[id];
+  const jump = S.jump && S.jump.id === id && S.jump.cfi ? S.jump : null;
   S.jump = null;
   app.innerHTML = '<div class="reader-host"></div>';
   const host = app.querySelector('.reader-host');
@@ -1995,12 +2017,16 @@ async function openEbook(b) {
     title: displayTitle(b),
     subtitle: b.genre,
     style,
-    startCfi: p && !p.finished ? p.cfi || null : null,
+    startCfi: jump ? jump.cfi : (p && !p.finished ? p.cfi || null : null),
     startFraction: p && !p.finished && !p.cfi && p.total ? (p.page - 1) / p.total : 0,
     onPosition: (pos) => savePosition(b, pos),
     onActivity: sessActivity,
     onStyleChange: (st) => setPref('reflow', st),
     onEnd: () => onReachEnd(b),
+    highlights: () => highlightsOf(S.highlights, id),
+    onSelection: (action, sel) => onReaderSelection(b, action, sel),
+    onHighlightTap: (hid) => openHighlightEditor(S.highlights[hid]),
+    ...bookmarkHooks(id),
   });
   S.reader = reader;
   sessActivity();
@@ -2115,6 +2141,8 @@ function closeReader() {
 
 // ---------------- Sự kiện ----------------
 async function onClick(e) {
+  const ts = !S.reader && e.target.closest('[data-theme-set]');
+  if (ts) { window.setTheme?.(ts.dataset.themeSet); markThemeSeg(app); return; }
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const a = el.dataset.action;

@@ -28,6 +28,7 @@ const P = {
   note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/><path d="M8 9h8M8 12h5"/>',
   tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>',
   toc: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
   font: '<path d="M3 19l5-14 5 14"/><path d="M5 14h6"/><path d="M15 19v-5.5a3 3 0 016 0V19"/><path d="M15 16h6"/>',
 };
 
@@ -90,4 +91,27 @@ export function parseName(name) {
   const m = base.match(/^(.*?)[\s._-]*(?:v|vol|volume|tập|tap|t)\.?\s*0*(\d{1,4})$/i);
   if (m && m[1].trim()) return { series: m[1].trim(), vol: Number(m[2]), title: base };
   return { series: null, vol: null, title: base };
+}
+
+// ---- Dùng chung cho 2 trình đọc (PDF và sách dàn chữ) ----
+// Hàng chọn nền Sáng / Tối / Theo hệ thống trong bảng tuỳ chọn khi đọc.
+export function themeSegHtml() {
+  return `<div class="seg" role="group" aria-label="Nền">
+    <span class="seg-label">Nền</span>
+    <button type="button" data-theme-set="light">Sáng</button>
+    <button type="button" data-theme-set="dark">Tối</button>
+    <button type="button" data-theme-set="system">Theo máy</button>
+  </div>`;
+}
+export function markThemeSeg(root) {
+  const t = window.themePref?.() || 'system';
+  root.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeSet === t)));
+}
+
+// Danh sách dấu trang: mỗi dòng bấm để tới, nút × để xoá.
+export function bookmarkListHtml(list) {
+  if (!list.length) return '<p class="muted">Chưa có dấu trang. Bấm biểu tượng dấu trang trên thanh trên cùng để đánh dấu chỗ đang đọc.</p>';
+  return `<ol class="bm-list">${list.map((b) => `
+    <li><button type="button" class="bm-go" data-bm="${esc(b.id)}"><strong>${esc(b.label || `Trang ${b.page}`)}</strong>${b.excerpt ? `<span class="muted sm">${esc(b.excerpt)}</span>` : ''}</button>
+    <button type="button" class="icon-btn sm" data-bm-del="${esc(b.id)}" aria-label="Xoá dấu trang">×</button></li>`).join('')}</ol>`;
 }

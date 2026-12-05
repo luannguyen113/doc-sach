@@ -1,4 +1,4 @@
-// Highlight trong sách PDF: đoạn chữ, vị trí trên trang, ghi chú, tag. Đồng bộ qua sync.js (khoá 'highlights' trong kv).
+// Highlight trong sách PDF và sách dàn chữ (EPUB/MOBI, neo bằng CFI): đoạn chữ, vị trí trên trang, ghi chú, tag. Đồng bộ qua sync.js (khoá 'highlights' trong kv).
 // Xoá = đánh dấu deleted + updatedAt, để máy khác cũng xoá theo khi đồng bộ (giống Bài viết).
 import { db } from './db.js';
 import { scheduleSync } from './sync.js';
@@ -31,10 +31,11 @@ export async function saveHighlight(rec) {
     bookId: rec.bookId ?? prev?.bookId,
     bookTitle: rec.bookTitle ?? prev?.bookTitle ?? '',
     genre: rec.genre ?? prev?.genre ?? '',
-    source: rec.source ?? prev?.source ?? 'pdf', // 'pdf' | 'paper' (đoạn tâm đắc chụp từ sách giấy)
+    source: rec.source ?? prev?.source ?? 'pdf', // 'pdf' | 'epub' (sách dàn chữ) | 'paper' (đoạn tâm đắc chụp từ sách giấy)
     page: rec.page ?? prev?.page ?? 1,
     text: cleanText(rec.text ?? prev?.text),
     rects: rec.rects ?? prev?.rects ?? [],
+    cfi: rec.cfi ?? prev?.cfi ?? null, // sách dàn chữ (EPUB/MOBI): vị trí đoạn chữ
     note: String(rec.note ?? prev?.note ?? '').trim(),
     tags: [...new Set((rec.tags ?? prev?.tags ?? []).map(normTag).filter(Boolean))],
     createdAt: prev?.createdAt || now,

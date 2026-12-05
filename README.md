@@ -34,14 +34,21 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Nút **Mục lục** (hoặc chạm dòng tên chương ở dưới) để nhảy chương. Chạm cạnh trái/phải để lật, chạm giữa để hiện/ẩn thanh công cụ, vuốt ngang để lật.
 - Mở lần đầu: tải trọn file (thường 1–5 MB) rồi giữ luôn bản offline. Số byte giống nhau nên dùng 4G cũng không tốn thêm.
 - **Trang quy đổi**: 1 trang ≈ 1.500 ký tự, không đổi theo cỡ chữ hay màn hình, nên tiến độ, phiên đọc, streak và thống kê khớp giữa các máy. Vị trí đọc nhớ chính xác tới đoạn (CFI), không phụ thuộc trang.
-- Chưa có: highlight / ghi chú trong sách dàn chữ (bôi chọn chữ vẫn dùng được menu sao chép, tìm kiếm của Android). Sách có DRM (mua trên Kindle) không mở được.
+- Sách có DRM (mua trên Kindle) không mở được.
 - An toàn: file sách tải trên mạng có thể chứa JavaScript; app chặn bằng CSP (`index.html`) và gỡ thẻ script trước khi hiển thị.
+
+## Highlight, ghi chú, dấu trang cho EPUB/MOBI & nền sáng/tối (v1.13.0)
+- Sách dàn chữ: giữ tay chọn chữ → thanh **Highlight · Ghi chú · Tìm Google · Sao chép**, giống PDF. Highlight neo bằng CFI (`cfi` trong bản ghi, `source: 'epub'`), xem lại ở tab Ghi chép → Highlight, bấm để mở đúng đoạn. Chạm highlight trong sách để sửa/xoá.
+- **Dấu trang** cho cả PDF và sách dàn chữ: nút dấu trang trên thanh trên cùng (tô đầy = chỗ đang xem đã có dấu trang, bấm lại để bỏ). Danh sách: sách dàn chữ ở hộp **Mục lục → tab Dấu trang**; PDF ở **⋯ → Dấu trang…**. Lưu ở `js/bookmarks.js`, đồng bộ chung file ẩn trên Drive.
+- **Nền**: Theo máy / Sáng / Tối, chọn trong Cài đặt hoặc bảng tuỳ chọn khi đọc. Lưu riêng từng máy (`js/theme.js`, chạy trước app để không nháy màu). Nền tối: trang PDF sách chữ đảo màu, truyện tranh giữ nguyên.
 
 ## Cấu trúc
 - `index.html`, `css/app.css`: giao diện.
 - `js/app.js`: thư viện, quy tắc tải theo mạng, phiên đọc, cài đặt.
 - `js/ebook.js`: trình đọc sách dàn chữ (foliate-js).
 - `js/reader.js`: trình đọc PDF (pdf.js, đọc từng phần qua range request, lớp chữ để chọn chữ, vẽ highlight).
+- `js/bookmarks.js`: dấu trang.
+- `js/theme.js`: nền sáng/tối.
 - `js/highlights.js`: lưu highlight (đồng bộ chung file ẩn trên Drive).
 - `js/ratings.js`: điểm và nhận xét khi đọc xong (đồng bộ chung file ẩn trên Drive).
 - `js/storage.js`: lưu offline (OPFS) và hàng đợi tải.

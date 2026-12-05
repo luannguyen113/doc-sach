@@ -4,7 +4,8 @@
 // "Trang" ở đây là trang quy đổi: 1 trang ≈ 1.500 byte nội dung, không đổi theo cỡ màn hình hay cỡ chữ,
 // nên tiến độ và thống kê giữa Fold, tablet và laptop vẫn khớp nhau.
 import '../vendor/foliate/view.js';
-import { esc, icon } from './ui.js';
+import { Overlayer } from '../vendor/foliate/overlayer.js';
+import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml } from './ui.js';
 
 export const REFLOW_FORMATS = ['epub', 'mobi', 'prc', 'azw3', 'azw'];
 export const REFLOW_DEFAULT = { size: 100, font: 'serif', spacing: 'normal', flow: 'paginated' };
@@ -48,11 +49,23 @@ function contentCss(st, c) {
   `;
 }
 
+// Đoạn chữ đầu của vùng đang hiện (cho dấu trang): chèn khoảng trắng giữa các khối, bỏ tên chương nếu trùng nhãn.
+function excerptOf(range, chapter) {
+  try {
+    const frag = range?.cloneContents?.();
+    if (!frag) return '';
+    frag.querySelectorAll('p, div, li, br, h1, h2, h3, h4, h5, h6, blockquote').forEach((el) => el.append(' '));
+    let t = frag.textContent.replace(/\s+/g, ' ').trim();
+    if (chapter && t.startsWith(chapter)) t = t.slice(chapter.length).trim();
+    return t.slice(0, 140);
+  } catch { return ''; }
+}
+
 function themeColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (n, d) => cs.getPropertyValue(n).trim() || d;
   return {
-    dark: matchMedia('(prefers-color-scheme: dark)').matches,
+    dark: document.documentElement.dataset.theme === 'dark',
     text: v('--text', '#15171A'),
     accent: v('--accent', '#2563EB'),
   };
@@ -69,7 +82,9 @@ const metaText = (x) => {
 
 export class EbookReader {
   /**
-   * o: { title, subtitle, style, startCfi, startFraction, onPosition(pos), onActivity(), onStyleChange(style), onEnd() }
+   * o: { title, subtitle, style, startCfi, startFraction, onPosition(pos), onActivity(), onStyleChange(style), onEnd(),
+   *      highlights() -> [{ id, cfi }], onSelection(action, { page, text, cfi, rects }), onHighlightTap(id),
+   *      bookmarks() -> [{ id, page, cfi, label, excerpt }], addBookmark(rec), removeBookmarks(ids) }
    * pos: { page, last, total, finished, cfi, fraction }
    */
   constructor(host, o) {
@@ -78,6 +93,7 @@ export class EbookReader {
     this.st = { ...REFLOW_DEFAULT, ...(o.style || {}) };
     this.closed = false;
     this.loc = null;
+    this.drawn = new Map(); // cfi -> id của highlight đã vẽ
     this.build();
   }
 
@@ -89,7 +105,8 @@ export class EbookReader {
           <header class="rd-top">
             <a class="icon-btn" href="#/" aria-label="Về thư viện">${icon('back')}</a>
             <div class="rd-title"><strong>${esc(this.o.title)}</strong><span class="rd-sub">${esc(this.o.subtitle || '')}</span></div>
-            <button type="button" class="icon-btn eb-toc-btn" aria-label="Mục lục">${icon('toc')}</button>
+            <button type="button" class="icon-btn rd-bm" aria-label="Dấu trang" aria-pressed="false">${icon('bookmark')}</button>
+            <button type="button" class="icon-btn eb-toc-btn" aria-label="Mục lục và dấu trang">${icon('toc')}</button>
             <button type="button" class="icon-btn rd-more" aria-label="Chữ & kiểu đọc" aria-expanded="false">${icon('font')}</button>
           </header>
           <div class="rd-panel" hidden>
@@ -115,11 +132,18 @@ export class EbookReader {
               <button type="button" data-flow="paginated">Lật trang</button>
               <button type="button" data-flow="scrolled">Cuộn dọc</button>
             </div>
+            ${themeSegHtml()}
           </div>
         </div>
         <div class="rd-stage" aria-label="Nội dung sách"></div>
         <div class="rd-msg" hidden><p></p><button type="button" class="btn"></button></div>
         <div class="rd-mini tnum" aria-hidden="true"></div>
+        <div class="rd-selbar" role="toolbar" aria-label="Thao tác với đoạn chữ đã chọn" hidden>
+          <button type="button" data-sel="highlight">${icon('marker', 18)}<span>Highlight</span></button>
+          <button type="button" data-sel="note">${icon('note', 18)}<span>Ghi chú</span></button>
+          <button type="button" data-sel="search">${icon('search', 18)}<span>Tìm Google</span></button>
+          <button type="button" data-sel="copy">${icon('copy', 18)}<span>Sao chép</span></button>
+        </div>
         <footer class="rd-bottom">
           <button type="button" class="nav-btn rd-left" aria-label="Trang trước">${icon('back')}<span>Trang trước</span></button>
           <div class="rd-mid">
@@ -141,6 +165,8 @@ export class EbookReader {
     this.foot = $('.rd-bottom');
     this.panel = $('.rd-panel');
     this.btnMore = $('.rd-more');
+    this.btnBm = $('.rd-bm');
+    this.selBar = $('.rd-selbar');
     this.applyPanel();
   }
 
@@ -153,6 +179,7 @@ export class EbookReader {
       this.panel.querySelectorAll(`[data-${k}]`).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[k] === st[k])));
     }
     this.root.classList.toggle('eb-scrolled', st.flow === 'scrolled');
+    markThemeSeg(this.panel);
   }
 
   setStatus(text) { this.sub.textContent = text; }
@@ -166,8 +193,90 @@ export class EbookReader {
   }
   hideMsg() { this.msgEl.hidden = true; }
 
-  // Trình đọc PDF có các hàm này; sách dàn chữ chưa có highlight nên để trống.
-  refreshHighlights() {}
+  // ---------- Highlight ----------
+  // Vẽ lại theo danh sách mới nhất: xoá cái đã bị xoá, thêm cái mới.
+  refreshHighlights() {
+    if (!this.view) return;
+    const list = (this.o.highlights?.() || []).filter((h) => h.cfi);
+    const next = new Map(list.map((h) => [h.cfi, h.id]));
+    for (const cfi of this.drawn.keys()) if (!next.has(cfi)) this.view.deleteAnnotation({ value: cfi }).catch?.(() => {});
+    for (const [cfi] of next) if (!this.drawn.has(cfi)) this.view.addAnnotation({ value: cfi }).catch?.(() => {});
+    this.drawn = next;
+  }
+
+  onSelChange(doc, index) {
+    const sel = doc.getSelection?.();
+    const text = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+    if (text) {
+      clearTimeout(this.selHideTimer);
+      this.sel = { doc, index, range: sel.getRangeAt(0).cloneRange(), text };
+      this.selBar.hidden = false;
+      this.placeSelBar();
+      clearTimeout(this.hideTimer);
+      this.root.classList.add('immersive');
+    } else if (this.sel && this.sel.doc === doc && !this.selBarBusy) {
+      clearTimeout(this.selHideTimer);
+      this.selHideTimer = setTimeout(() => { if (!this.selBarBusy) this.hideSelBar(); }, 450);
+    }
+  }
+
+  // Thanh thao tác ngay dưới đoạn đã chọn (chừa chỗ cho núm kéo của Android); không vừa thì đặt lên trên, rồi tới cuối màn.
+  placeSelBar() {
+    const s = this.sel;
+    const bar = this.selBar;
+    if (!s || bar.hidden) return;
+    const fr = s.doc.defaultView?.frameElement?.getBoundingClientRect();
+    const rects = [...s.range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    if (!fr || !rects.length) return;
+    const root = this.root.getBoundingClientRect();
+    const top = Math.min(...rects.map((r) => r.top)) + fr.top - root.top;
+    const bottom = Math.max(...rects.map((r) => r.bottom)) + fr.top - root.top;
+    const left = Math.min(...rects.map((r) => r.left)) + fr.left - root.left;
+    const right = Math.max(...rects.map((r) => r.right)) + fr.left - root.left;
+    const bw = bar.offsetWidth;
+    const bh = bar.offsetHeight;
+    const HANDLE = 40;
+    let y;
+    if (bottom + HANDLE + bh + 8 <= root.height) y = bottom + HANDLE;
+    else if (top - bh - 16 >= 8) y = top - bh - 16;
+    else { bar.classList.remove('float'); bar.style.left = ''; bar.style.top = ''; return; }
+    const x = Math.min(Math.max(8, (left + right) / 2 - bw / 2), Math.max(8, root.width - bw - 8));
+    bar.classList.add('float');
+    bar.style.left = `${Math.round(x)}px`;
+    bar.style.top = `${Math.round(y)}px`;
+  }
+
+  hideSelBar() {
+    clearTimeout(this.selHideTimer);
+    this.sel = null;
+    this.selBarBusy = false;
+    if (this.selBar) this.selBar.hidden = true;
+  }
+
+  // ---------- Dấu trang ----------
+  currentBookmarks() {
+    if (!this.loc) return [];
+    const { page, last } = this.loc;
+    return (this.o.bookmarks?.() || []).filter((m) => m.page >= page && m.page <= last);
+  }
+  refreshBookmarks() {
+    const on = this.currentBookmarks().length > 0;
+    this.btnBm.setAttribute('aria-pressed', String(on));
+    this.btnBm.setAttribute('aria-label', on ? 'Bỏ dấu trang' : 'Đánh dấu chỗ này');
+  }
+  async toggleBookmark() {
+    if (!this.loc) return;
+    const cur = this.currentBookmarks();
+    if (cur.length) {
+      await this.o.removeBookmarks?.(cur.map((m) => m.id));
+      toast('Đã bỏ dấu trang');
+    } else {
+      const l = this.loc;
+      await this.o.addBookmark?.({ page: l.page, cfi: l.cfi, fraction: l.fraction, label: l.chapter || `Trang ${l.page}`, excerpt: l.excerpt });
+      toast('Đã đánh dấu chỗ này');
+    }
+    this.refreshBookmarks();
+  }
 
   // ---------- Mở sách ----------
   // file: File/Blob của sách (đã có tên để nhận dạng định dạng).
@@ -186,7 +295,19 @@ export class EbookReader {
       }
     });
     view.addEventListener('relocate', (e) => this.onRelocate(e.detail));
-    view.addEventListener('load', (e) => this.onDocLoad(e.detail.doc));
+    view.addEventListener('load', (e) => this.onDocLoad(e.detail.doc, e.detail.index));
+    // Highlight: mỗi khi một chương được dựng thì vẽ lại các highlight của sách; chạm vào highlight để sửa.
+    view.addEventListener('create-overlay', () => {
+      for (const h of this.o.highlights?.() || []) if (h.cfi) view.addAnnotation({ value: h.cfi }).catch?.(() => {});
+    });
+    view.addEventListener('draw-annotation', (e) => e.detail.draw(Overlayer.highlight, { color: '#F5B800' }));
+    view.addEventListener('show-annotation', (e) => {
+      const h = (this.o.highlights?.() || []).find((x) => x.cfi === e.detail.value);
+      if (!h) return;
+      this.tapBlockUntil = Date.now() + 500;
+      this.o.onHighlightTap?.(h.id);
+    });
+    this.drawn = new Map((this.o.highlights?.() || []).filter((h) => h.cfi).map((h) => [h.cfi, h.id]));
     this.applyLayout();
     this.applyStyles();
     const startTarget = this.o.startCfi || (this.o.startFraction > 0 ? { fraction: this.o.startFraction } : null);
@@ -236,13 +357,16 @@ export class EbookReader {
     const last = Math.min(total, Math.max(page, d.location?.next ?? page));
     const fraction = Math.min(1, Math.max(0, d.fraction || 0));
     const finished = fraction >= END_FRACTION;
-    this.loc = { page, last, total, fraction, cfi: d.cfi, chapter: d.tocItem?.label?.trim() || '' };
+    const chapter = d.tocItem?.label?.trim() || '';
+    this.loc = { page, last, total, fraction, cfi: d.cfi, chapter, excerpt: excerptOf(d.range, chapter) };
     const pct = Math.round(fraction * 100);
     this.label.textContent = `${this.loc.chapter ? `${this.loc.chapter} · ` : ''}${pct}%`;
     this.mini.textContent = `${pct}%`;
     if (!this.dragging) this.slider.value = String(Math.round(fraction * 1000));
     this.o.onActivity?.();
     this.o.onPosition?.({ page, last, total, finished, cfi: d.cfi, fraction });
+    this.refreshBookmarks();
+    if (this.sel) this.placeSelBar();
   }
 
   // ---------- Thanh trên/dưới tự ẩn ----------
@@ -275,10 +399,9 @@ export class EbookReader {
   left() { this.hideChrome(); return this.book?.dir === 'rtl' ? this.next() : this.prev(); }
   right() { this.hideChrome(); return this.book?.dir === 'rtl' ? this.prev() : this.next(); }
 
-  // ---------- Mục lục ----------
-  openToc() {
+  // ---------- Mục lục & Dấu trang ----------
+  openToc(tab = 'toc') {
     document.querySelector('dialog.eb-toc')?.remove();
-    const toc = this.book?.toc || [];
     const cur = this.loc?.chapter || '';
     const items = [];
     const walk = (list, depth) => {
@@ -287,23 +410,42 @@ export class EbookReader {
         walk(it.subitems, depth + 1);
       }
     };
-    walk(toc, 0);
+    walk(this.book?.toc || [], 0);
     const dlg = document.createElement('dialog');
     dlg.className = 'sheet eb-toc';
-    dlg.setAttribute('aria-label', 'Mục lục');
-    dlg.innerHTML = `
+    dlg.setAttribute('aria-label', 'Mục lục và dấu trang');
+    const draw = () => {
+      const bms = this.o.bookmarks?.() || [];
+      dlg.innerHTML = `
       <div class="sheet-body">
-        <h2 class="sheet-title">Mục lục</h2>
+        <div class="seg-tabs" role="tablist">
+          <button type="button" role="tab" data-tab="toc" class="${tab === 'toc' ? 'on' : ''}" aria-selected="${tab === 'toc'}">Mục lục</button>
+          <button type="button" role="tab" data-tab="bm" class="${tab === 'bm' ? 'on' : ''}" aria-selected="${tab === 'bm'}">Dấu trang${bms.length ? ` (${bms.length})` : ''}</button>
+        </div>
         <p class="muted sm tnum">Đang đọc ${Math.round((this.loc?.fraction || 0) * 100)}% · trang quy đổi ${this.loc?.page || 1} / ${this.loc?.total || 1}</p>
-        ${items.length ? `<ol class="eb-toc-list">${items.map((it, i) => `
+        ${tab === 'bm' ? bookmarkListHtml(bms) : items.length ? `<ol class="eb-toc-list">${items.map((it, i) => `
           <li><button type="button" data-i="${i}" style="padding-left:${12 + Math.min(it.depth, 4) * 16}px"${it.label === cur ? ' aria-current="true"' : ''}>${esc(it.label)}</button></li>`).join('')}</ol>`
         : '<p class="muted">Sách này không có mục lục. Kéo thanh dưới cùng để tới vị trí bất kỳ.</p>'}
-        <p class="muted xs">Trang quy đổi: 1 trang ≈ 1.500 ký tự, không đổi theo cỡ chữ hay cỡ màn hình, dùng để tính tiến độ và thống kê.</p>
+        ${tab === 'toc' ? '<p class="muted xs">Trang quy đổi: 1 trang ≈ 1.500 ký tự, không đổi theo cỡ chữ hay cỡ màn hình, dùng để tính tiến độ và thống kê.</p>' : ''}
         <div class="sheet-actions"><button type="button" class="btn ghost" data-x="close">Đóng</button></div>
       </div>`;
+    };
+    draw();
     document.body.appendChild(dlg);
-    dlg.querySelector('[data-x="close"]').onclick = () => dlg.close();
-    dlg.addEventListener('click', (e) => {
+    dlg.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-x="close"]')) { dlg.close(); return; }
+      const t = e.target.closest('[data-tab]');
+      if (t) { tab = t.dataset.tab; draw(); return; }
+      const del = e.target.closest('[data-bm-del]');
+      if (del) { await this.o.removeBookmarks?.([del.dataset.bmDel]); draw(); this.refreshBookmarks(); return; }
+      const go = e.target.closest('[data-bm]');
+      if (go) {
+        const m = (this.o.bookmarks?.() || []).find((x) => x.id === go.dataset.bm);
+        dlg.close();
+        if (m) this.view.goTo(m.cfi || { fraction: m.fraction || 0 }).catch(() => {});
+        this.hideChrome();
+        return;
+      }
       const b = e.target.closest('[data-i]');
       if (!b) return;
       const it = items[Number(b.dataset.i)];
@@ -318,21 +460,28 @@ export class EbookReader {
 
   // ---------- Sự kiện ----------
   // Chạm trong trang sách (nằm trong iframe): 30% trái = trang trước, 30% phải = trang sau, giữa = hiện/ẩn thanh công cụ.
-  onDocLoad(doc) {
+  onDocLoad(doc, index) {
     if (!doc || this.closed) return;
+    let selT = null;
+    doc.addEventListener('selectionchange', () => { clearTimeout(selT); selT = setTimeout(() => this.onSelChange(doc, index), 200); });
     doc.addEventListener('click', (e) => {
       if (e.defaultPrevented || e.target.closest?.('a[href]')) return;
       const sel = doc.getSelection?.();
       if (sel && !sel.isCollapsed) return;
+      if (this.sel) { this.hideSelBar(); return; }
       const fr = doc.defaultView?.frameElement;
       const x = (fr ? fr.getBoundingClientRect().left : 0) + e.clientX;
-      const r = this.stage.getBoundingClientRect();
-      const zone = (x - r.left) / Math.max(1, r.width);
-      this.o.onActivity?.();
-      if (this.st.flow === 'scrolled' || (zone > 0.3 && zone < 0.7)) {
-        if (this.root.classList.contains('immersive')) this.showChrome(); else this.hideChrome();
-      } else if (zone <= 0.3) this.left();
-      else this.right();
+      // Chờ một nhịp: nếu chạm trúng highlight thì mở hộp sửa highlight, không lật trang.
+      setTimeout(() => {
+        if (Date.now() < (this.tapBlockUntil || 0)) return;
+        const r = this.stage.getBoundingClientRect();
+        const zone = (x - r.left) / Math.max(1, r.width);
+        this.o.onActivity?.();
+        if (this.st.flow === 'scrolled' || (zone > 0.3 && zone < 0.7)) {
+          if (this.root.classList.contains('immersive')) this.showChrome(); else this.hideChrome();
+        } else if (zone <= 0.3) this.left();
+        else this.right();
+      }, 0);
     });
     doc.addEventListener('keydown', (e) => this.onKey(e));
   }
@@ -352,6 +501,23 @@ export class EbookReader {
     this.root.querySelector('.rd-left').addEventListener('click', () => this.left(), sig);
     this.root.querySelector('.rd-right').addEventListener('click', () => this.right(), sig);
     this.root.querySelector('.eb-toc-btn').addEventListener('click', () => this.openToc(), sig);
+    this.btnBm.addEventListener('click', () => this.toggleBookmark(), sig);
+    const keep = (e) => { this.selBarBusy = true; clearTimeout(this.selHideTimer); e.preventDefault(); };
+    this.selBar.addEventListener('pointerdown', keep, sig);
+    this.selBar.addEventListener('mousedown', (e) => e.preventDefault(), sig);
+    this.selBar.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-sel]');
+      const s = this.sel;
+      this.selBarBusy = false;
+      if (b && s) {
+        let cfi = null;
+        try { cfi = this.view.getCFI(s.index, s.range); } catch { /* bỏ qua */ }
+        this.o.onActivity?.();
+        this.o.onSelection?.(b.dataset.sel, { page: this.loc?.page || 1, text: s.text, cfi, rects: [] });
+      }
+      try { s?.doc.getSelection().removeAllRanges(); } catch { /* bỏ qua */ }
+      this.hideSelBar();
+    }, sig);
     this.label.addEventListener('click', () => this.openToc(), sig);
     this.btnMore.addEventListener('click', () => {
       this.panel.hidden = !this.panel.hidden;
@@ -365,6 +531,7 @@ export class EbookReader {
       else if (b.dataset.font) this.setStyle('font', b.dataset.font);
       else if (b.dataset.spacing) this.setStyle('spacing', b.dataset.spacing);
       else if (b.dataset.flow) this.setStyle('flow', b.dataset.flow);
+      else if (b.dataset.themeSet) { window.setTheme?.(b.dataset.themeSet); markThemeSeg(this.panel); }
     }, sig);
     for (const el of [this.head, this.foot]) {
       el.addEventListener('pointerdown', () => { if (this.panel.hidden) this.armHide(6000); }, sig);
@@ -379,8 +546,8 @@ export class EbookReader {
       this.view.goToFraction(Number(this.slider.value) / 1000).catch(() => {});
     }, sig);
     window.addEventListener('keydown', (e) => this.onKey(e), sig);
-    // Đổi sáng/tối theo hệ thống: tô lại màu chữ trong trang sách.
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(() => this.applyStyles(), 50), sig);
+    // Đổi sáng/tối (trong app hoặc theo máy): tô lại màu chữ trong trang sách.
+    window.addEventListener('themechange', () => { markThemeSeg(this.panel); this.applyStyles(); }, sig);
   }
 
   close() {
