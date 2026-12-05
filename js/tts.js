@@ -16,6 +16,7 @@
 //   ttsClear()                   bỏ tô sáng
 //   ttsChapterKey()              khoá chương hiện tại (null = không biết chương)
 //   ttsHit(target, chunk)        vị trí câu tại chỗ chạm (-1 nếu không trúng câu nào)
+//   ttsFind(hint, chunk)         vị trí câu chứa điểm { node, offset } (đầu đoạn chữ đã chọn), -1 nếu không thấy
 import { icon, toast } from './ui.js';
 
 export const RATE_MIN = 0.5;
@@ -319,9 +320,10 @@ export class Listener {
   }
 
   // ---------- Mở / đóng ----------
-  async open() {
+  // hint: { node, offset } = đọc từ câu chứa điểm này (nút "Nghe" trên thanh chọn chữ); bỏ trống = từ đầu phần đang hiện.
+  async open(hint) {
     if (!ttsSupported()) { toast('Trình duyệt này không hỗ trợ đọc to'); return; }
-    if (this.active) { if (!this.playing) this.play(); return; }
+    if (this.active) { if (hint) this.startAt(hint); else if (!this.playing) this.play(); return; }
     this.active = true;
     this.el.hidden = false;
     this.r.root.classList.add('tts-on');
@@ -333,6 +335,28 @@ export class Listener {
     this.o.onListen?.(true);
     this.renderBar();
     await this.load('view');
+    if (hint) this.seek(hint);
+    if (this.active && this.playing) this.speakCurrent();
+  }
+
+  seek(hint) {
+    if (!this.chunk || !hint) return;
+    let i = -1;
+    try { i = this.r.ttsFind?.(hint, this.chunk) ?? -1; } catch { i = -1; }
+    if (i < 0) return;
+    this.idx = i;
+    const s = this.chunk.sentences[i];
+    if (s?.tail) s.tail = false;
+  }
+
+  // Đang nghe mà chọn chữ rồi bấm "Nghe": đọc lại từ câu đã chọn.
+  async startAt(hint) {
+    this.stopSpeech();
+    this.carry = '';
+    this.setPlaying(true);
+    const ok = await this.load('view');
+    if (!ok) return;
+    this.seek(hint);
     if (this.active && this.playing) this.speakCurrent();
   }
 

@@ -145,6 +145,7 @@ export class EbookReader {
         <div class="rd-selbar" role="toolbar" aria-label="Thao tác với đoạn chữ đã chọn" hidden>
           <button type="button" data-sel="highlight">${icon('marker', 18)}<span>Highlight</span></button>
           <button type="button" data-sel="note">${icon('note', 18)}<span>Ghi chú</span></button>
+          <button type="button" data-sel="listen">${icon('headphones', 18)}<span>Nghe</span></button>
           <button type="button" data-sel="search">${icon('search', 18)}<span>Tìm Google</span></button>
           <button type="button" data-sel="copy">${icon('copy', 18)}<span>Sao chép</span></button>
         </div>
@@ -410,7 +411,7 @@ export class EbookReader {
   right() { this.hideChrome(); return this.book?.dir === 'rtl' ? this.prev() : this.next(); }
 
   // ---------- Nghe sách ----------
-  openListen() {
+  openListen(hint) {
     if (!this.view) return;
     this.tts ||= new Listener(this, {
       rate: this.o.ttsRate,
@@ -420,7 +421,17 @@ export class EbookReader {
       onEnd: () => this.o.onEnd?.(),
     });
     this.hideChrome();
-    this.tts.open();
+    this.tts.open(hint);
+  }
+
+  // Câu chứa điểm bắt đầu của đoạn chữ đã chọn (hoặc câu đầu tiên sau điểm đó).
+  ttsFind(hint, chunk) {
+    if (!hint?.node || !chunk?.sentences) return -1;
+    const doc = hint.node.ownerDocument;
+    const same = (x) => x.range && x.range.startContainer.ownerDocument === doc;
+    let i = chunk.sentences.findIndex((x) => { try { return same(x) && x.range.isPointInRange(hint.node, hint.offset); } catch { return false; } });
+    if (i < 0) i = chunk.sentences.findIndex((x) => { try { return same(x) && x.range.comparePoint(hint.node, hint.offset) < 0; } catch { return false; } });
+    return i;
   }
 
   bookLang() {
@@ -603,6 +614,13 @@ export class EbookReader {
       const b = e.target.closest('[data-sel]');
       const s = this.sel;
       this.selBarBusy = false;
+      if (b?.dataset.sel === 'listen' && s) {
+        const hint = { node: s.range.startContainer, offset: s.range.startOffset };
+        try { s.doc.getSelection().removeAllRanges(); } catch { /* bỏ qua */ }
+        this.hideSelBar();
+        this.openListen(hint);
+        return;
+      }
       if (b && s) {
         let cfi = null;
         try { cfi = this.view.getCFI(s.index, s.range); } catch { /* bỏ qua */ }

@@ -45,6 +45,7 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 ## Nghe sách (v1.14.0)
 - Nút **tai nghe** trên thanh trên cùng (PDF chế độ Sách chữ và EPUB/MOBI; truyện tranh không có). App đọc to bằng giọng có sẵn của máy (Web Speech API), hết trang/chương tự lật và đọc tiếp; câu đang đọc được tô xanh.
 - Thanh nghe ở đáy: **Lùi 1 câu · Phát/Dừng · Tiến 1 câu · Tốc độ (0,5×–2×, bước 0,1) · Hẹn giờ tắt (15/30/60 phút, hết chương) · Tắt**. Đổi tốc độ thì đọc lại câu đang đọc với tốc độ mới; tốc độ nhớ theo lần trước và đồng bộ giữa các máy (pref `ttsRate`).
+- **Nghe từ đoạn đã chọn (v1.14.1):** giữ tay chọn chữ → thanh **Highlight · Ghi chú · Nghe · Tìm Google · Sao chép** → bấm **Nghe** để đọc từ câu chứa đầu đoạn đã chọn (đang nghe thì chuyển sang câu đó).
 - Bắt đầu từ đầu phần đang hiện. Đang nghe mà chạm vào một câu khác ở giữa trang thì đọc từ câu đó; chạm cạnh trái/phải vẫn lật trang, lật tay thì đọc lại từ đầu trang mới.
 - PDF: bỏ số trang và tiêu đề lặp ở mép trên/dưới trang (mức cố gắng: dòng trong 8% mép trang, là số trang hoặc ngắn và cách xa thân bài; PDF có gắn nhãn Artifact thì bỏ theo nhãn). Câu bị cắt ở cuối trang được ghép với đầu trang sau. Hết chương theo mục lục PDF; PDF không có mục lục thì không hẹn được theo chương.
 - Giọng: tự chọn theo ngôn ngữ của trang (có dấu tiếng Việt → giọng Việt, còn lại → giọng Anh; EPUB ưu tiên ngôn ngữ ghi trong sách). Chọn giọng ở **Cài đặt → Nghe sách**, lưu riêng từng máy (localStorage).

@@ -102,6 +102,7 @@ export class Reader {
         <div class="rd-selbar" role="toolbar" aria-label="Thao tác với đoạn chữ đã chọn" hidden>
           <button type="button" data-sel="highlight">${icon('marker', 18)}<span>Highlight</span></button>
           <button type="button" data-sel="note">${icon('note', 18)}<span>Ghi chú</span></button>
+          <button type="button" data-sel="listen">${icon('headphones', 18)}<span>Nghe</span></button>
           <button type="button" data-sel="search">${icon('search', 18)}<span>Tìm Google</span></button>
           <button type="button" data-sel="copy">${icon('copy', 18)}<span>Sao chép</span></button>
         </div>
@@ -600,7 +601,7 @@ export class Reader {
   }
 
   // ---------- Nghe sách ----------
-  openListen() {
+  openListen(hint) {
     if (!this.pdf) return;
     this.tts ||= new Listener(this, {
       rate: this.o.ttsRate,
@@ -610,7 +611,22 @@ export class Reader {
       onEnd: () => this.o.onEnd?.(),
     });
     this.hideChrome();
-    this.tts.open();
+    this.tts.open(hint);
+  }
+
+  // Câu chứa điểm bắt đầu của đoạn chữ đã chọn.
+  ttsFind(hint, chunk) {
+    if (!hint?.node || !chunk?.map) return -1;
+    let n = hint.node;
+    let off = hint.offset || 0;
+    if (n.nodeType !== 3) { const c = n.childNodes?.[off]; n = c || n; off = 0; }
+    const el = n.nodeType === 3 ? n.parentElement : n;
+    const span = el?.closest?.('.textLayer span');
+    const m = span && chunk.map.find((x) => x.div === span);
+    if (!m) return -1;
+    const pos = m.at + Math.min(off, m.len - 1);
+    const i = chunk.sentences.findIndex((x) => x.a <= pos && x.b > pos);
+    return i >= 0 ? i : chunk.sentences.findIndex((x) => x.a >= pos);
   }
 
   // Mục lục PDF -> các trang bắt đầu chương (cho hẹn giờ "hết chương"). Mục lục cấp 1 quá ít thì lấy thêm cấp 2.
@@ -877,6 +893,14 @@ export class Reader {
       const s = this.sel;
       this.selBarBusy = false;
       if (!b || !s) { this.clearSelection(); return; }
+      if (b.dataset.sel === 'listen') {
+        const ws = window.getSelection();
+        const r0 = ws && ws.rangeCount ? ws.getRangeAt(0) : null;
+        const hint = r0 ? { node: r0.startContainer, offset: r0.startOffset } : null;
+        this.clearSelection();
+        this.openListen(hint);
+        return;
+      }
       this.o.onActivity?.();
       this.o.onSelection?.(b.dataset.sel, s);
       this.clearSelection();
