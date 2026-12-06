@@ -577,3 +577,26 @@ details.grp[open] > summary svg { transform: rotate(180deg); }
 .grp-body { display: flex; flex-direction: column; gap: 10px; padding: 0 10px 10px; }
 .grp-body > .card { border-color: transparent; background: color-mix(in srgb, var(--bg) 55%, var(--surface)); }
 @media (prefers-reduced-motion: reduce) { details.grp > summary svg { transition: none; } }
+
+/* v1.21.0 — Thư viện: Kệ sách (vuốt ngang từng thể loại) + thanh thể loại để nhảy nhanh; vẫn đổi được về Danh sách */
+.lib-bar { position: sticky; top: max(8px, env(safe-area-inset-top)); z-index: 8; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: 22px;
+  background: var(--glass); border: 1px solid var(--glass-b); box-shadow: inset 0 1px 0 var(--glass-hi), 0 10px 30px var(--glass-sh);
+  -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%); }
+.lib-view { flex-shrink: 0; }
+.gchips { flex: 1 1 240px; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.gchips::-webkit-scrollbar { display: none; }
+.gchips button { flex: 0 0 auto; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.gchips button span { color: var(--muted); font-weight: 500; }
+.shelf-sec { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 120px; }
+.shelf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.shelf-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.shelf { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x proximity; margin: 0 -16px; padding: 6px 16px 6px; scrollbar-width: none; }
+.shelf::-webkit-scrollbar { display: none; }
+.shelf-item { flex: 0 0 116px; min-width: 0; display: flex; flex-direction: column; gap: 6px; color: inherit; text-decoration: none; scroll-snap-align: start; }
+.shelf-cover { position: relative; display: block; width: 116px; height: 166px; }
+.shelf-cover .shelf-img { position: relative; z-index: 1; width: 100%; height: 100%; border-radius: 10px; box-shadow: 0 6px 16px var(--glass-sh); font-size: 13px; }
+.shelf-item.stack .shelf-cover::before { content: ''; position: absolute; left: 8px; right: -6px; top: -5px; bottom: 6px; border-radius: 10px; background: color-mix(in srgb, var(--text) 18%, var(--surface)); }
+.shelf-bar { display: block; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--p, 0%), var(--line) var(--p, 0%)); }
+.shelf-t { font-size: 13px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.shelf-m { margin-top: -3px; font-size: 12px; }
+@media (min-width: 700px) { .shelf-item { flex-basis: 132px; } .shelf-cover { width: 132px; height: 190px; } }

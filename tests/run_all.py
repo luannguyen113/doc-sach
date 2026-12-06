@@ -286,6 +286,7 @@ def test_library(ctx):
     pg.wait_for_timeout(1500)
     pg.evaluate("""import('/js/db.js').then(({ db }) => db.set('kv', 'library', { scannedAt: Date.now(),
       books: [{ id: 'b1', name: 'Sach A.pdf', genre: 'Văn học', size: 2000000 }, { id: 'b2', name: 'Bo X-V1.pdf', genre: 'Truyện tranh', size: 3000000 }] }))""")
+    pg.evaluate("localStorage.setItem('libView', 'list')")
     pg.goto(f'{BASE}/index.html#/')
     pg.reload()
     pg.wait_for_timeout(2000)
@@ -293,6 +294,21 @@ def test_library(ctx):
     check('Thư viện (A3): huy hiệu tải nằm trong khung cập nhật tại chỗ', len(slots) == 2 and all('Tải' in x for x in slots), str(slots))
     pg.close()
 
+    # v1.21.0: Kệ sách + thanh thể loại
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'library2: {e}'))
+    pg.goto(f'{BASE}/index.html#/'); pg.evaluate("localStorage.removeItem('libView')"); pg.reload(); pg.wait_for_timeout(1500)
+    check('Thư viện: mặc định Kệ sách', pg.evaluate("document.querySelectorAll('.shelf .shelf-item').length") == 2 and pg.get_attribute('[data-action="lib-view"][data-v="shelf"]', 'aria-selected') == 'true')
+    chips = pg.evaluate("[...document.querySelectorAll('.gchips button')].map(b => b.textContent.replace(/\\s+/g, ' ').trim())")
+    check('Thư viện: thanh thể loại có Tất cả + từng thể loại kèm số', chips == ['Tất cả 2', 'Truyện tranh 1', 'Văn học 1'], str(chips))
+    pg.screenshot(path='/tmp/v121_shelf.png', full_page=True)
+    pg.click('[data-action="lib-view"][data-v="list"]'); pg.wait_for_timeout(300)
+    check('Thư viện: đổi sang Danh sách và nhớ lựa chọn', pg.evaluate("document.querySelectorAll('.shelf-item').length === 0 && localStorage.getItem('libView') === 'list'"))
+    pg.click('[data-action="lib-view"][data-v="shelf"]'); pg.wait_for_timeout(300)
+    pg.click('[data-action="lib-seeall"][data-g="1"]'); pg.wait_for_timeout(300)
+    check('Thư viện: Xem hết thì mở Danh sách', pg.evaluate("localStorage.getItem('libView')") == 'list' and pg.is_visible('#g-1'))
+    pg.evaluate("localStorage.removeItem('libView')")
+    pg.close()
 
 def test_ui_v119(ctx):
     """v1.19.0: màu chủ đạo, font chữ chung, ly tiến độ (bộ truyện tính cả bộ), ống streak, 7 ống ở Thống kê, tai nghe gợn sóng."""
@@ -323,12 +339,16 @@ def test_ui_v119(ctx):
       await db.set('progress', 'v2', { page: 20, last: 20, total: 40, updatedAt: now });
       const y = now - 864e5; await db.set('sessions', null, { id: 's1', bookId: 'v2', start: y, end: y + 18e5, activeSec: 1800, kind: 'pdf' });
     })()""")
+    pg.evaluate("localStorage.setItem('libView', 'list')")
     pg.goto(f'{BASE}/index.html#/'); pg.reload(); pg.wait_for_timeout(2000)
     v = pg.evaluate("(() => { const c=document.querySelector('.vessel'); return c ? [c.style.getPropertyValue('--p'), c.querySelector('.vessel-pct').textContent] : null; })()")
     check('Ly tiến độ: bộ truyện tính theo cả bộ (75%)', v == ['75%', '75%cả bộ'], str(v))
     check('Thẻ bộ: ghi % cả bộ', '75% cả bộ' in pg.inner_text('.series'))
     check('Ống streak: mức nước theo phút', pg.evaluate("[...document.querySelectorAll('.cells i')].some(i => i.style.getPropertyValue('--h') === '33%')"))
     pg.screenshot(path='/tmp/v119_lib.png', full_page=True)
+    pg.click('[data-action="lib-view"][data-v="shelf"]'); pg.wait_for_timeout(400)
+    check('Kệ sách: bộ truyện xếp chồng, ghi % cả bộ', pg.evaluate("[...document.querySelectorAll('.shelf-item.stack .shelf-m')].map(e => e.textContent).join()").startswith('75% cả bộ'))
+    pg.screenshot(path='/tmp/v121_shelf_series.png', full_page=True)
     pg.goto(f'{BASE}/index.html#/stats'); pg.wait_for_timeout(1500)
     check('Thống kê: 7 ống phút đọc', pg.evaluate("document.querySelectorAll('.tubes .tube').length") == 7)
     check('Thống kê: hôm nay chưa đọc thì cảnh báo kèm nút Đọc tiếp', pg.is_visible('.streak-warn') and 'Đọc tiếp' in pg.inner_text('.streak-warn a'))

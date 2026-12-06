@@ -593,14 +593,20 @@ function renderLibrary() {
   }
   const pts = (p) => p.lastReadAt || p.updatedAt || 0;
   const recency = (items, g) => (g?.paper ? pts(g.paper) : g?.papers ? Math.max(...g.papers.map(pts)) : Math.max(0, ...items.map((i) => S.progress[i.id]?.updatedAt || 0)));
-  const genreHtml = [...genres.entries()]
+  const genreList = [...genres.entries()]
     .sort((a, b) => (a[0] === 'Khác') - (b[0] === 'Khác') || a[0].localeCompare(b[0], 'vi'))
-    .map(([genre, groups]) => {
-      const rows = [...groups.values()]
-        .sort((a, b) => recency(b.items, b) - recency(a.items, a) || groupName(a).localeCompare(groupName(b), 'vi'))
-        .map((g) => (g.paper ? paperRow(g.paper) : g.papers ? paperSeriesCard(g) : g.series && g.items.length > 1 ? seriesCard(g) : bookRow(g.items[0]))).join('');
-      return `<section aria-label="${esc(genre)}"><h2 class="h2">${esc(genre)}</h2><div class="list">${rows}</div></section>`;
-    }).join('');
+    .map(([genre, groups]) => [genre, [...groups.values()]
+      .sort((a, b) => recency(b.items, b) - recency(a.items, a) || groupName(a).localeCompare(groupName(b), 'vi'))]);
+  // v1.21.0: Kệ sách (mặc định) hoặc Danh sách như trước; thanh thể loại ở đầu để nhảy nhanh tới đúng kệ.
+  const view = libView();
+  const genreHtml = genreList.map(([genre, groups], gi) => (view === 'shelf'
+    ? `<section class="shelf-sec" id="g-${gi}" aria-label="${esc(genre)}"><div class="shelf-head"><h2>${esc(genre)} <span class="muted sm">· ${groups.length}</span></h2><button type="button" class="linkish" data-action="lib-seeall" data-g="${gi}">Xem hết</button></div><div class="shelf">${groups.map(shelfItem).join('')}</div></section>`
+    : `<section id="g-${gi}" aria-label="${esc(genre)}"><h2 class="h2">${esc(genre)}</h2><div class="list">${groups.map((g) => (g.paper ? paperRow(g.paper) : g.papers ? paperSeriesCard(g) : g.series && g.items.length > 1 ? seriesCard(g) : bookRow(g.items[0]))).join('')}</div></section>`)).join('');
+  const total = genreList.reduce((a, [, gs]) => a + gs.length, 0);
+  const libBar = genreList.length ? `<div class="lib-bar">
+      <div class="seg-tabs lib-view" role="tablist" aria-label="Kiểu xem">${[['shelf', 'Kệ sách'], ['list', 'Danh sách']].map(([v, l]) => `<button type="button" role="tab" data-action="lib-view" data-v="${v}" aria-selected="${view === v}" class="${view === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <nav class="gchips" aria-label="Thể loại"><button type="button" data-action="lib-jump" data-g="top">Tất cả <span>${total}</span></button>${genreList.map(([genre, gs], gi) => `<button type="button" data-action="lib-jump" data-g="${gi}">${esc(genre)} <span>${gs.length}</span></button>`).join('')}</nav>
+    </div>` : '';
 
   const empty = !S.books.length && !activePaper(S.paper).length && !S.scanning && !S.libError && !S.needAuth
     ? `<div class="card empty"><p>Chưa có sách. Hãy chép file PDF, EPUB, MOBI hoặc PRC vào <strong>${esc(S.settings.rootFolder)}/&lt;Thể loại&gt;/</strong> trên Google Drive rồi kéo xuống để làm mới.</p><button type="button" class="btn" data-action="refresh">Quét lại</button></div>` : '';
@@ -627,6 +633,7 @@ function renderLibrary() {
           <div class="cells-foot muted xs"><span>14 ngày trước</span><span>Hôm nay</span></div>
         </section>
         ${contHtml}
+        ${libBar}
         ${genreHtml}
         ${empty}
       </main>
@@ -714,6 +721,44 @@ function paperRow(b, inSeries) {
     </a>
     ${inSeries ? '' : `<span class="badges">${rateBadge('paper', b.id, paperTarget(b).key, b.status === 'done')}<span class="pill">Sách giấy</span></span>`}
   </div>`;
+}
+
+// ---------- Kệ sách (v1.21.0) ----------
+function libView() {
+  try { return localStorage.getItem('libView') === 'list' ? 'list' : 'shelf'; } catch { return 'shelf'; }
+}
+
+// Một ô trên kệ: bìa to + vạch mực tiến độ + tên + một dòng trạng thái. Bộ nhiều tập: bìa xếp chồng, mực tính cả bộ.
+function shelfItem(g) {
+  const cell = (href, coverHtml, title, meta, pct, stack, attrs = '') => `<a class="shelf-item${stack ? ' stack' : ''}" href="${href}"${attrs}>
+      <span class="shelf-cover">${coverHtml}</span>
+      <span class="shelf-bar" style="--p:${pct}%" aria-hidden="true"></span>
+      <span class="shelf-t">${esc(title)}</span><span class="shelf-m muted tnum">${meta}</span></a>`;
+  const score = (key) => { const r = ratingOf(S.ratings, key); return r?.score ? ` · ${r.score}/10` : ''; };
+  if (g.paper) {
+    const b = g.paper; const pct = paperPct(b);
+    const meta = b.status === 'done' ? `Xong${score(rKey.paperBook(b.id))}` : b.status === 'dropped' ? 'Bỏ dở' : b.page ? `Sách giấy · ${pct}%` : 'Sách giấy · chưa đọc';
+    return cell(`#/paper/${encodeURIComponent(b.id)}`, paperCover(b, 'cover shelf-img'), paperTitle(b), meta, pct, false);
+  }
+  if (g.papers) {
+    const vols = g.papers.slice().sort((a, b) => (a.volume || 0) - (b.volume || 0));
+    const done = vols.filter((v) => v.status === 'done').length;
+    const pct = Math.round(vols.reduce((a, v) => a + (v.status === 'done' ? 100 : paperPct(v)), 0) / vols.length);
+    const cur = vols.find((v) => v.status === 'reading') || vols[vols.length - 1];
+    return cell(`#/paper/${encodeURIComponent(cur.id)}`, paperCover(cur, 'cover shelf-img'), g.paperSeries, `Sách giấy · ${done}/${vols.length} tập`, pct, true);
+  }
+  if (g.series && g.items.length > 1) {
+    const items = g.items.slice().sort((a, b) => a.vol - b.vol);
+    const done = items.filter((i) => isFinished(i.id)).length;
+    const pct = seriesPct(items[0]) ?? 0;
+    const cur = items.find((i) => S.progress[i.id] && !isFinished(i.id)) || items.find((i) => !isFinished(i.id)) || items[0];
+    const meta = done === items.length ? `Xong · ${items.length} tập${score(pdfTarget(items[0]).key)}` : `${pct}% cả bộ · ${done}/${items.length} tập`;
+    return cell(`#/read/${encodeURIComponent(cur.id)}`, cover(cur, 'cover shelf-img'), g.series, meta, pct, true);
+  }
+  const b = g.items[0]; const p = S.progress[b.id];
+  const pct = p ? (p.finished ? 100 : pctOf(p)) : 0;
+  const meta = p?.finished ? `Xong${score(pdfTarget(b).key)}` : p ? `${pct}%` : 'Chưa đọc';
+  return cell(`#/read/${encodeURIComponent(b.id)}`, cover(b, 'cover shelf-img'), displayTitle(b), meta, pct, false);
 }
 
 function paperContinueCard(b) {
@@ -2444,6 +2489,20 @@ async function onClick(e) {
   const a = el.dataset.action;
   const id = el.dataset.id;
   if (a === 'signin') return signIn();
+  if (a === 'lib-view') { try { localStorage.setItem('libView', el.dataset.v); } catch { /* bỏ qua */ } return renderLibrary(); }
+  if (a === 'lib-jump') {
+    if (el.dataset.g === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const sec = document.getElementById(`g-${el.dataset.g}`);
+    if (sec) window.scrollTo({ top: sec.getBoundingClientRect().top + window.scrollY - (app.querySelector('.lib-bar')?.offsetHeight || 0) - 12, behavior: 'smooth' });
+    return;
+  }
+  if (a === 'lib-seeall') {
+    try { localStorage.setItem('libView', 'list'); } catch { /* bỏ qua */ }
+    renderLibrary();
+    const sec = document.getElementById(`g-${el.dataset.g}`);
+    if (sec) window.scrollTo({ top: sec.getBoundingClientRect().top + window.scrollY - (app.querySelector('.lib-bar')?.offsetHeight || 0) - 12 });
+    return;
+  }
   if (a === 'accent-set') { window.setAccent?.(el.dataset.v); app.querySelectorAll('[data-action="accent-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); refreshUiSummary(); return; }
   if (a === 'font-set') { setFont(el.dataset.v); app.querySelectorAll('[data-action="font-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); refreshUiSummary(); return; }
   if (a === 'art-add') return addFromInput();

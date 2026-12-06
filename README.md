@@ -114,3 +114,8 @@ Không cần build: đây là các file tĩnh, đăng bằng GitHub Pages.
 ## Cài đặt gom nhóm (v1.20.0)
 - Màn Cài đặt còn 2 nhóm lớn, mặc định thu gọn, bấm tiêu đề để mở: **Giao diện & trải nghiệm** (nền, màu chủ đạo, font chữ, hình nền) và **Cài đặt** (nghe sách, thư mục Drive, Gemini, tải offline, bộ nhớ, đồng bộ, tài khoản).
 - Dòng dưới tiêu đề nhóm Giao diện tóm tắt lựa chọn hiện tại. Trong lúc dùng app, nhóm đang mở được giữ nguyên khi màn vẽ lại; mở app lần sau thì thu gọn lại.
+
+## Thư viện dạng Kệ sách + thanh thể loại (v1.21.0)
+- Mặc định **Kệ sách**: mỗi thể loại một kệ bìa to, vuốt ngang. Dưới bìa có vạch mực tiến độ, tên và một dòng trạng thái (%, Xong · điểm, Chưa đọc, Sách giấy). Bộ nhiều tập hiện bìa xếp chồng, ghi “% cả bộ · x/y tập”; chạm để mở tập đang đọc / tập kế tiếp.
+- Thanh nổi ở đầu (dính khi cuộn): nút đổi **Kệ sách / Danh sách** (nhớ riêng từng máy) và các nút **Tất cả · <thể loại> <số>** để nhảy nhanh tới đúng kệ.
+- **Xem hết** ở mỗi kệ: chuyển sang Danh sách (dạng thẻ như trước, có nút tải, mở rộng bộ, đánh giá) và cuộn tới thể loại đó.
