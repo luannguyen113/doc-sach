@@ -53,6 +53,11 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Thống kê: thời gian nghe vẫn tính vào giờ đọc và streak; phiên đọc có thêm `listenSec`, màn Thống kê hiện thêm ô **giờ nghe sách** và tỷ lệ nghe/đọc.
 - Mã: `js/tts.js` (bộ điều khiển, tách câu, giọng đọc); phần lấy chữ/tô sáng/lật trang nằm trong `reader.js` và `ebook.js` (các hàm `tts*`).
 
+## Nền Kem và Xám xanh (v1.17.0)
+- Nền có 5 lựa chọn: **Sáng / Kem / Xám xanh / Tối / Theo máy** (Cài đặt và bảng tuỳ chọn khi đọc), lưu riêng từng máy (`localStorage.theme`). Theo máy chỉ đổi giữa Sáng và Tối.
+- `js/theme.js` gắn `<html data-theme="light|sepia|mist|dark">` và đổi màu thanh trạng thái; giá trị lạ thì về Theo máy.
+- Kem `#F4ECD8` / chữ `#3B2F20`; Xám xanh `#EAEFF3` / chữ `#1F2A33`. Trang PDF sách chữ nhuộm theo `--paper` bằng `mix-blend-mode: multiply` (nền trắng thành màu giấy, chữ đen giữ nguyên); truyện tranh giữ nguyên màu. EPUB lấy màu chữ từ `--text`, nền trong suốt nên theo nền app.
+
 ## Giọng Google — nghe khi tắt màn hình (v1.16.0)
 - **Cài đặt → Nghe sách → Giọng Google / Giọng của máy.** Giọng Google dùng Cloud Text-to-Speech (WaveNet tiếng Việt `vi-VN-Wavenet-A` mặc định, tiếng Anh `en-US-Wavenet-F`), cần API key (pref `ttsKey`, đồng bộ giữa các máy). Không có key / chọn Giọng của máy thì dùng giọng có sẵn như trước.
 - **Cách chạy:** mỗi lần gửi một nhóm câu (đoạn đầu sau thao tác của người dùng ~350 ký tự cho nhanh có tiếng, các đoạn sau ~1.500 ký tự, ≤ 4.500 byte) dạng SSML có `<mark>` từng câu → MP3 + mốc thời gian từng câu (`v1beta1/text:synthesize`, `enableTimePointing`). Phát bằng một thẻ `<audio>` nên Chrome Android vẫn phát khi tắt màn hình; câu đang đọc, tiến độ và lật trang đi theo mốc thời gian.

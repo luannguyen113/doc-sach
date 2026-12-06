@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- Trang kiểm thử: mở trình đọc PDF (?k=pdf) hoặc EPUB (?k=epub) với file mẫu, không cần đăng nhập Google. -->
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="/css/app.css"></head><body><div id="app"><div class="reader-host"></div></div>
+<script src="/js/theme.js"></script><link rel="stylesheet" href="/css/app.css"></head><body><div id="app"><div class="reader-host"></div></div>
 <script type="module">
 const kind = new URLSearchParams(location.search).get('k');
 const host = document.querySelector('.reader-host');

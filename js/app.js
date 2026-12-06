@@ -1938,7 +1938,7 @@ async function renderSettings() {
       <main class="main">
         <section class="card form">
           ${themeSegHtml()}
-          <p class="muted xs">Riêng từng máy. Nền tối thì trang PDF sách chữ được đảo màu (chữ sáng trên nền đen); truyện tranh giữ nguyên màu.</p>
+          <p class="muted xs">Riêng từng máy. Kem dịu mắt khi đọc lâu; Xám xanh giảm chói khi đọc ban ngày; Theo máy chỉ đổi giữa Sáng và Tối. Trang PDF sách chữ đổi theo màu nền (Tối thì đảo màu); truyện tranh giữ nguyên màu.</p>
         </section>
         <section class="card form" aria-label="Nghe sách">
           <p><strong>Nghe sách</strong></p>

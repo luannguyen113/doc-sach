@@ -101,13 +101,15 @@ export function parseName(name) {
 }
 
 // ---- Dùng chung cho 2 trình đọc (PDF và sách dàn chữ) ----
-// Hàng chọn nền Sáng / Tối / Theo hệ thống trong bảng tuỳ chọn khi đọc.
+// Hàng chọn nền Sáng / Kem / Xám xanh / Tối / Theo máy (Cài đặt và bảng tuỳ chọn khi đọc).
+const THEMES = [
+  ['light', 'Sáng', '#FFFFFF'], ['sepia', 'Kem', '#F4ECD8'], ['mist', 'Xám xanh', '#EAEFF3'],
+  ['dark', 'Tối', '#0E0F11'], ['system', 'Theo máy', 'linear-gradient(135deg,#FFFFFF 50%,#0E0F11 50%)'],
+];
 export function themeSegHtml() {
   return `<div class="seg" role="group" aria-label="Nền">
     <span class="seg-label">Nền</span>
-    <button type="button" data-theme-set="light">Sáng</button>
-    <button type="button" data-theme-set="dark">Tối</button>
-    <button type="button" data-theme-set="system">Theo máy</button>
+    ${THEMES.map(([v, l, c]) => `<button type="button" data-theme-set="${v}"><i class="sw" style="background:${c}" aria-hidden="true"></i>${l}</button>`).join('')}
   </div>`;
 }
 export function markThemeSeg(root) {

@@ -11,6 +11,18 @@
   --btn: #EDEEF0; --btn-text: #0E0F11; --stage: #000000;
   color-scheme: dark;
 }
+/* Nền Kem (sepia): giấy ngả ấm, dịu mắt khi đọc lâu. Nền Xám xanh: giảm tương phản gắt, hợp đọc ban ngày.
+   --paper là màu trang PDF sách chữ; truyện tranh giữ nguyên màu. */
+:root[data-theme="sepia"] {
+  --bg: #F4ECD8; --surface: #FBF6E9; --text: #3B2F20; --muted: #6E5F4A; --line: #E0D3B6;
+  --accent: #1D4ED8; --accent-2: #5B82D6; --accent-3: #C9D6F2; --ok: #3F6212; --warn: #9A3412;
+  --btn: #3B2F20; --btn-text: #FBF6E9; --stage: #E8DDC4; --paper: #F4ECD8;
+}
+:root[data-theme="mist"] {
+  --bg: #EAEFF3; --surface: #F5F8FA; --text: #1F2A33; --muted: #536170; --line: #D2DBE2;
+  --accent: #1D4ED8; --accent-2: #5B82D6; --accent-3: #C3D3EE; --ok: #15803D; --warn: #B45309;
+  --btn: #1F2A33; --btn-text: #F5F8FA; --stage: #DCE3E9; --paper: #EFF3F6;
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
@@ -161,6 +173,8 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / .45); }
 .seg-label { font-size: 13px; color: var(--muted); min-width: 64px; }
 .seg button { min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--btn); color: var(--btn-text); border-color: var(--btn); }
+.seg button .sw { display: inline-block; width: 14px; height: 14px; margin-right: 6px; border-radius: 50%; border: 1px solid rgb(0 0 0 / .25); vertical-align: -2px; }
+.seg button[data-theme-set] { display: inline-flex; align-items: center; }
 .rd-panel .switch-row { font-size: 13px; }
 
 .rd-stage { flex: 1; min-height: 0; overflow: auto; display: flex; background: var(--stage); touch-action: pan-y pinch-zoom; outline: none; position: relative; overscroll-behavior: contain; }
@@ -372,6 +386,9 @@ dialog.sheet { overflow-x: hidden; }
 :root[data-theme="dark"] .rd[data-kind="text"] .rd-pg { background: #111; }
 :root[data-theme="dark"] .rd[data-kind="text"] .rd-pg canvas { filter: invert(.92) hue-rotate(180deg); }
 :root[data-theme="dark"] .rd[data-kind="text"] .rd-hls i { mix-blend-mode: normal; background: rgb(250 204 21 / .32); }
+/* Nền Kem / Xám xanh: trang PDF sách chữ nhuộm theo màu giấy (nhân màu: nền trắng → màu giấy, chữ đen giữ đen). */
+:root:is([data-theme="sepia"], [data-theme="mist"]) .rd[data-kind="text"] .rd-pg { background: var(--paper); isolation: isolate; }
+:root:is([data-theme="sepia"], [data-theme="mist"]) .rd[data-kind="text"] .rd-pg canvas { mix-blend-mode: multiply; }
 
 /* ---------- Dấu trang ---------- */
 .rd-bm[aria-pressed="true"] { color: var(--accent); }
