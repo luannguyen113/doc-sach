@@ -556,7 +556,7 @@ export class Reader {
         dlg.close();
         this.panel.hidden = true;
         this.btnMore.setAttribute('aria-expanded', 'false');
-        if (m) this.goTo(m.page);
+        if (m) { this.o.onJump?.(); this.goTo(m.page); }
       }
     });
     dlg.addEventListener('close', () => { dlg.remove(); this.stage.focus({ preventScroll: true }); });
@@ -593,6 +593,7 @@ export class Reader {
       dlg.close();
       this.panel.hidden = true;
       this.btnMore.setAttribute('aria-expanded', 'false');
+      this.o.onJump?.();
       this.goTo(n);
     });
     dlg.addEventListener('close', () => { dlg.remove(); this.stage.focus({ preventScroll: true }); });
@@ -845,6 +846,8 @@ export class Reader {
     this.page = Math.min(Math.max(1, p), this.total);
     this.afterMove();
   }
+  // Về chỗ đang đọc đã lưu (v1.24.0).
+  goToSaved(rec) { if (rec?.page) this.goTo(rec.page); }
   afterMove() {
     if (this.z !== 1) { this.z = 1; this.root.classList.remove('zoomed'); this.applyChrome(); }
     this.hideChrome();
@@ -918,7 +921,7 @@ export class Reader {
       if (b.dataset.themeSet) { window.setTheme?.(b.dataset.themeSet); markThemeSeg(this.panel); }
     }, sig);
     this.coverBox.addEventListener('change', () => this.setOption('coverAlone', this.coverBox.checked), sig);
-    this.slider.addEventListener('change', () => this.goTo(Number(this.slider.value)), sig);
+    this.slider.addEventListener('change', () => { this.o.onJump?.(); this.goTo(Number(this.slider.value)); }, sig);
     this.slider.addEventListener('input', () => {
       fillSlider(this.slider);
       const v = Number(this.slider.value);

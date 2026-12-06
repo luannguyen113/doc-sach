@@ -244,6 +244,58 @@ def test_epub(ctx):
     pe.close()
 
 
+def test_resume(ctx):
+    """v1.24.0: Về chỗ đang đọc — logic, nút nổi, móc nhảy xa của 2 trình đọc."""
+    pg = open_reader(ctx, 'pdf')
+    r = pg.evaluate("""(async () => { const m = await import('/js/resume.js'); const out = {};
+      const rp = new m.ReturnPoint(); const A = { page: 50, last: 50, total: 200 };
+      out.start = rp.start('b', A); out.start2 = rp.start('b', { page: 9 });
+      out.j1 = rp.decide('b', { page: 10, last: 10 }).save;            // tới chỗ highlight: không ghi đè
+      out.j2 = rp.decide('b', { page: 11, last: 11 }).save;            // đọc tiếp vài trang: vẫn không ghi đè
+      out.other = rp.decide('x', { page: 3, last: 3 }).save;           // sách khác: không liên quan
+      out.big = rp.decide('b', { page: 60, last: 60 }).save;           // nhảy vọt qua chỗ cũ: chưa coi là đọc tới
+      rp.decide('b', { page: 48, last: 48 });
+      const c = rp.decide('b', { page: 50, last: 50 }); out.cross = c.save && c.cleared && !rp.active;   // lật dần qua chỗ cũ
+      rp.start('b', A); const n = rp.decide('b', { page: 51, last: 51 }); out.near = n.save && n.cleared; // nhảy tới gần chỗ cũ
+      rp.start('b', A); rp.decide('b', { page: 5 }); out.fin = rp.decide('b', { page: 200, finished: true }).save;
+      out.noFin = rp.start('b', { page: 3, finished: true });
+      const E = { page: 90, cfi: 'epubcfi(/6/4)', fraction: 0.30, chapter: 'Chương 3' };
+      rp.clear(); rp.start('e', E); rp.decide('e', { page: 10, fraction: 0.05, cfi: 'x' });
+      rp.decide('e', { page: 87, fraction: 0.29, cfi: 'y' }); out.ebefore = rp.active; rp.decide('e', { page: 89, fraction: 0.299, cfi: 'z' }); out.ecross = out.ebefore && !rp.active;
+      out.label = [m.retLabel(E), m.retLabel(A)];
+      return out; })()""")
+    check('Về chỗ đang đọc: bắt đầu một lần, giữ chỗ cũ ban đầu', r['start'] and not r['start2'])
+    check('Về chỗ đang đọc: xem lại / đọc thêm vài trang không ghi đè chỗ đang đọc', not r['j1'] and not r['j2'] and r['other'] and not r['big'])
+    check('Về chỗ đang đọc: lật dần qua chỗ cũ thì tự bỏ nút', r['cross'], json.dumps(r))
+    check('Về chỗ đang đọc: nhảy tới gần chỗ cũ thì không hiện nút', r['near'])
+    check('Về chỗ đang đọc: đọc hết sách thì lưu, sách đã xong không nhớ', r['fin'] and not r['noFin'])
+    check('Về chỗ đang đọc: sách dàn chữ lật dần qua chỗ cũ', r['ecross'])
+    check('Về chỗ đang đọc: nhãn chương + % / số trang', r['label'] == ['Chương 3 · 30%', 'Trang 50'], json.dumps(r['label'], ensure_ascii=False))
+    pg.evaluate("""(async () => { const m = await import('/js/resume.js'); window.__ret = [];
+      m.mountPill(R.root, 'Trang 50', { onBack: () => __ret.push('back'), onKeep: () => __ret.push('keep') }); })()""")
+    pg.wait_for_timeout(200)
+    check('Về chỗ đang đọc: nút nổi hiện trong trình đọc', pg.is_visible('.ret-pill .ret-back') and 'Trang 50' in pg.inner_text('.ret-pill'))
+    pg.screenshot(path='/tmp/ret_pill_pdf.png')
+    pg.click('.ret-pill .ret-back'); pg.click('.ret-pill .ret-x')
+    check('Về chỗ đang đọc: bấm quay về / Đọc tiếp từ đây', pg.evaluate('__ret') == ['back', 'keep'])
+    pg.evaluate("R.showChrome(60000); log.length = 0; const s = R.slider; s.value = '3'; s.dispatchEvent(new Event('change'))")
+    pg.wait_for_timeout(400)
+    check('PDF: kéo thanh tiến độ báo nhảy xa', ['jump'] in pg.evaluate('log') and pg.evaluate('R.page') == 3)
+    pg.evaluate("R.goToSaved({ page: 1 })")
+    pg.wait_for_timeout(400)
+    check('PDF: về chỗ đã lưu', pg.evaluate('R.page') == 1)
+    pg.close()
+    pe = open_reader(ctx, 'epub')
+    cfi0 = pe.evaluate("R.loc.cfi")
+    pe.evaluate("R.showChrome(60000); log.length = 0; const s = R.slider; s.value = '900'; s.dispatchEvent(new Event('change'))")
+    pe.wait_for_timeout(800)
+    check('EPUB: kéo thanh tiến độ báo nhảy xa', ['jump'] in pe.evaluate('log') and pe.evaluate('R.loc.chapter') == 'Chương 2')
+    pe.evaluate(f"R.goToSaved({{ cfi: {json.dumps(cfi0)}, fraction: 0 }})")
+    pe.wait_for_timeout(800)
+    check('EPUB: về chỗ đã lưu', pe.evaluate('R.loc.cfi') == cfi0, str(pe.evaluate('R.loc.cfi')))
+    pe.close()
+
+
 def test_settings(ctx):
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errs.append(f'settings: {e}'))
@@ -612,6 +664,7 @@ with sync_playwright() as p:
     ctx.add_init_script(OPEN_GROUPS)
     test_pdf(ctx)
     test_epub(ctx)
+    test_resume(ctx)
     test_settings(ctx)
     test_theme(ctx)
     test_library(ctx)

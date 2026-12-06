@@ -12,6 +12,7 @@ const common = {
   onPosition: (p) => log.push(['pos', p.page, p.finished]), onActivity() {}, onEnd: () => log.push(['end']),
   onListen: (on) => log.push(['listen', on]), ttsRate: 1.2, onTtsRate: (v) => log.push(['rate', v]),
   onSelection: (action, sel) => log.push(['sel', action, sel.text]),
+  onJump: () => log.push(['jump']),
   bookmarks: () => marks,
   addBookmark: async (rec) => { marks.push({ id: String(marks.length + 1), ...rec }); },
   removeBookmarks: async (ids) => { window.marks = marks.filter((m) => !ids.includes(m.id)); },

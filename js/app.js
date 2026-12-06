@@ -9,6 +9,7 @@ import {
 } from './storage.js';
 import { syncNow, scheduleSync, onSynced, lastSyncAt, getPref, setPref } from './sync.js';
 import { Reader } from './reader.js';
+import { ReturnPoint, retLabel, mountPill, unmountPill } from './resume.js';
 import { esc, icon, fmtMB, fmtTime, dayKey, toast, parseName, themeSegHtml, markThemeSeg } from './ui.js';
 import {
   loadArticles, upsertArticle, deleteArticle, restoreArticle, activeList, tagCounts,
@@ -2378,6 +2379,7 @@ async function openBook(id) {
     startPage: jump ? jump.page : (p && !p.finished ? p.page : 1),
     flashId: jump?.flashId || null,
     onPosition: (pos) => savePosition(b, pos),
+    onJump: () => startReturn(b, S.progress[id]),
     onActivity: sessActivity,
     onPrefChange: (k, v) => setPref(`${k}:${x.key}`, v),
     highlightsFor: (page) => highlightsOf(S.highlights, id, page),
@@ -2389,6 +2391,7 @@ async function openBook(id) {
   });
   S.reader = reader;
   sessActivity();
+  if (jump) startReturn(b, p);
 
   const file = await localFile(id);
   let src;
@@ -2452,6 +2455,7 @@ async function openEbook(b) {
     startCfi: jump ? jump.cfi : (p && !p.finished ? p.cfi || null : null),
     startFraction: p && !p.finished && !p.cfi && p.total ? (p.page - 1) / p.total : 0,
     onPosition: (pos) => savePosition(b, pos),
+    onJump: () => startReturn(b, S.progress[id]),
     onActivity: sessActivity,
     onStyleChange: (st) => setPref('reflow', st),
     onEnd: () => onReachEnd(b),
@@ -2463,6 +2467,7 @@ async function openEbook(b) {
   });
   S.reader = reader;
   sessActivity();
+  if (jump) startReturn(b, p);
   const retry = () => { closeReader(); openBook(id); };
   let file = await localFile(id);
   if (!file) {
@@ -2541,15 +2546,44 @@ function updateReaderStatus() {
   S.reader.setStatus(`${b.genre} · ${st}`);
 }
 
+// ---------------- Về chỗ đang đọc (v1.24.0) ----------------
+// Nhảy xa thì nhớ chỗ đang đọc dở, không ghi đè chỗ đó; nút nổi để quay về hoặc "Đọc tiếp từ đây".
+const RET = new ReturnPoint();
+function startReturn(b, anchor) {
+  if (!RET.start(b.id, anchor)) return;
+  showReturnPill();
+}
+function showReturnPill() {
+  const root = S.reader?.root;
+  if (!root || !RET.active) return;
+  mountPill(root, retLabel(RET.anchor), {
+    onBack: () => {
+      const r = RET.clear();
+      unmountPill(root);
+      if (r) S.reader?.goToSaved?.(r.anchor);
+    },
+    onKeep: () => {
+      const r = RET.clear();
+      unmountPill(root);
+      const b = r && bookById(r.id);
+      if (b && r.last) savePosition(b, r.last);
+      toast('Đã lấy chỗ này làm chỗ đang đọc');
+    },
+  });
+}
+
 async function savePosition(b, pos) {
   for (let n = pos.page; n <= pos.last && n - pos.page < 20; n += 1) sessPage(n);
+  const ret = RET.decide(b.id, pos);
+  if (ret.cleared) unmountPill(S.reader?.root);
+  if (!ret.save) return; // đang xem lại chỗ khác: giữ nguyên chỗ đang đọc
   const prev = S.progress[b.id];
   if (pos.finished && !prev?.finished) queuePdfFinished(b);
   const finished = pos.finished || Boolean(prev?.finished); // đã đọc xong thì giữ trạng thái xong
   const now = Date.now();
   const finishedAt = finished ? (prev?.finishedAt || (prev?.finished ? prev.updatedAt : now)) : null;
   const rec = { page: pos.page, last: pos.last, total: pos.total, finished, finishedAt, updatedAt: now, name: b.name, genre: b.genre };
-  if (pos.cfi) { rec.cfi = pos.cfi; rec.fraction = pos.fraction; } // sách dàn chữ: nhớ đúng đoạn đang đọc
+  if (pos.cfi) { rec.cfi = pos.cfi; rec.fraction = pos.fraction; if (pos.chapter) rec.chapter = pos.chapter; } // sách dàn chữ: nhớ đúng đoạn đang đọc
   S.progress[b.id] = rec;
   await db.set('progress', b.id, rec);
   scheduleSync(8000);
@@ -2573,6 +2607,7 @@ async function makeCover(pdf, id) {
 }
 
 function closeReader() {
+  RET.clear();
   T.listening = false;
   sessFlush(true);
   releaseWake();

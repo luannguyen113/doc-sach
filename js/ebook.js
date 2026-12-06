@@ -422,9 +422,16 @@ export class EbookReader {
     if (!this.dragging) this.slider.value = String(Math.round(fraction * 1000));
     fillSlider(this.slider);
     this.o.onActivity?.();
-    this.o.onPosition?.({ page, last, total, finished, cfi: d.cfi, fraction });
+    this.o.onPosition?.({ page, last, total, finished, cfi: d.cfi, fraction, chapter });
     this.refreshBookmarks();
     if (this.sel) this.placeSelBar();
+  }
+
+  // Về chỗ đang đọc đã lưu (v1.24.0).
+  goToSaved(rec) {
+    if (!rec) return;
+    this.view?.goTo(rec.cfi || { fraction: rec.fraction || 0 }).catch(() => {});
+    this.hideChrome();
   }
 
   // ---------- Thanh trên/dưới tự ẩn ----------
@@ -593,7 +600,7 @@ export class EbookReader {
       if (go) {
         const m = (this.o.bookmarks?.() || []).find((x) => x.id === go.dataset.bm);
         dlg.close();
-        if (m) this.view.goTo(m.cfi || { fraction: m.fraction || 0 }).catch(() => {});
+        if (m) { this.o.onJump?.(); this.view.goTo(m.cfi || { fraction: m.fraction || 0 }).catch(() => {}); }
         this.hideChrome();
         return;
       }
@@ -601,6 +608,7 @@ export class EbookReader {
       if (!b) return;
       const it = items[Number(b.dataset.i)];
       dlg.close();
+      this.o.onJump?.();
       this.view.goTo(it.href).catch(() => {});
       this.hideChrome();
     });
@@ -709,6 +717,7 @@ export class EbookReader {
     }, sig);
     this.slider.addEventListener('change', () => {
       this.dragging = false;
+      this.o.onJump?.();
       this.view.goToFraction(Number(this.slider.value) / 1000).catch(() => {});
     }, sig);
     window.addEventListener('keydown', (e) => this.onKey(e), sig);
