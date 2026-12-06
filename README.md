@@ -53,6 +53,11 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Thống kê: thời gian nghe vẫn tính vào giờ đọc và streak; phiên đọc có thêm `listenSec`, màn Thống kê hiện thêm ô **giờ nghe sách** và tỷ lệ nghe/đọc.
 - Mã: `js/tts.js` (bộ điều khiển, tách câu, giọng đọc); phần lấy chữ/tô sáng/lật trang nằm trong `reader.js` và `ebook.js` (các hàm `tts*`).
 
+## Hình nền tải lên (v1.18.0)
+- **Cài đặt → Hình nền:** Chọn ảnh / Đổi ảnh / Bỏ hình nền, độ rõ Nhạt / Vừa / Rõ. Chỉ hiện ở Thư viện, Ghi chép, Thống kê, Cài đặt; trình đọc vẫn dùng nền màu (`body:has(.rd)` ẩn hình).
+- `js/wallpaper.js`: thu nhỏ ảnh (cạnh dài ≤ 1600px, JPEG 0,85) rồi lưu trong IndexedDB `kv/wallpaper`, độ rõ trong `localStorage.wallLevel`. Riêng từng máy, không đồng bộ.
+- Lớp `#wall` cố định sau nội dung, có lớp phủ `--bg` (độ mờ 0,85 / 0,7 / 0,5) nên tự hợp với mọi nền màu, kể cả Tối; thẻ nội dung vẫn đặc nên chữ luôn rõ.
+
 ## Nền Kem và Xám xanh (v1.17.0)
 - Nền có 5 lựa chọn: **Sáng / Kem / Xám xanh / Tối / Theo máy** (Cài đặt và bảng tuỳ chọn khi đọc), lưu riêng từng máy (`localStorage.theme`). Theo máy chỉ đổi giữa Sáng và Tối.
 - `js/theme.js` gắn `<html data-theme="light|sepia|mist|dark">` và đổi màu thanh trạng thái; giá trị lạ thì về Theo máy.

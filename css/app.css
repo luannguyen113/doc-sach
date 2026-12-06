@@ -439,3 +439,13 @@ body:has(.rd.tts-on .rd-tts-rate:not([hidden])) .toast { bottom: calc(210px + en
 .tts-cloud { display: flex; flex-direction: column; gap: 8px; }
 .tts-cloud[hidden] { display: none; }
 .tts-usage .big { font-size: 20px; font-weight: 700; }
+/* v1.18.0 — hình nền tải lên: chỉ ở màn ngoài trình đọc, có lớp phủ màu nền để chữ luôn đọc được */
+#wall { position: fixed; inset: 0; z-index: -1; background: center / cover no-repeat; pointer-events: none; }
+#wall::after { content: ''; position: absolute; inset: 0; background: var(--bg); opacity: .7; }
+#wall[data-level="soft"]::after { opacity: .85; }
+#wall[data-level="strong"]::after { opacity: .5; }
+html.has-wall body { background: transparent; }
+html.has-wall { background: var(--bg); }
+body:has(.rd) #wall { display: none; }
+html.has-wall body:has(.rd) { background: var(--bg); }
+.wall-thumb { display: block; width: 96px; height: 128px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }

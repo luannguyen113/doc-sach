@@ -25,6 +25,7 @@ import {
 } from './paper.js';
 import { loadRatings, saveRating, markPending, deleteRating, ratingOf, rKey } from './ratings.js';
 import { loadBookmarks, addBookmark, deleteBookmarks, bookmarksOf } from './bookmarks.js';
+import { loadWall, setWall, clearWall, hasWall, wallUrl, wallLevel, setWallLevel, LEVELS as WALL_LEVELS } from './wallpaper.js';
 import { ttsSupported, getVoices, voicesFor, pickVoice, saveVoice, langLabel, speakSample } from './tts.js';
 import { synth as cloudSynth, listVoices, voiceLabel, monthKey, FREE_CHARS, WARN_CHARS, DEFAULT_VOICE } from './cloudtts.js';
 
@@ -67,6 +68,7 @@ const S = {
 
 // ---------------- Khởi động ----------------
 async function boot() {
+  loadWall();
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);
     // updateViaCache 'none': luôn hỏi GitHub bản sw.js mới nhất, không dùng bản trình duyệt giữ tạm (~10 phút).
@@ -1940,6 +1942,14 @@ async function renderSettings() {
           ${themeSegHtml()}
           <p class="muted xs">Riêng từng máy. Kem dịu mắt khi đọc lâu; Xám xanh giảm chói khi đọc ban ngày; Theo máy chỉ đổi giữa Sáng và Tối. Trang PDF sách chữ đổi theo màu nền (Tối thì đảo màu); truyện tranh giữ nguyên màu.</p>
         </section>
+        <section class="card form" aria-label="Hình nền">
+          <p><strong>Hình nền</strong></p>
+          ${hasWall() ? `<img class="wall-thumb" src="${wallUrl()}" alt="Hình nền đang dùng">
+          <div class="seg" role="group" aria-label="Độ rõ hình"><span class="seg-label">Độ rõ</span>${WALL_LEVELS.map(([v, l]) => `<button type="button" data-action="wall-level" data-v="${v}" aria-pressed="${wallLevel() === v}">${l}</button>`).join('')}</div>` : ''}
+          <div class="inline-btns"><label class="btn ghost">${icon('plus', 18)}${hasWall() ? 'Đổi ảnh' : 'Chọn ảnh'}<input type="file" accept="image/*" class="visually-hidden" data-wall-file></label>
+          ${hasWall() ? '<button type="button" class="btn ghost" data-action="wall-clear">Bỏ hình nền</button>' : ''}</div>
+          <p class="muted xs">Chỉ hiện ở Thư viện, Ghi chép, Thống kê và Cài đặt; khi đọc sách vẫn dùng nền màu ở trên. Riêng từng máy.</p>
+        </section>
         <section class="card form" aria-label="Nghe sách">
           <p><strong>Nghe sách</strong></p>
           <div class="seg tts-engine" role="radiogroup" aria-label="Giọng đọc">
@@ -2468,6 +2478,8 @@ async function onClick(e) {
     location.hash = '#/';
     return refresh({ force: true });
   }
+  if (a === 'wall-clear') { await clearWall(); return renderSettings(); }
+  if (a === 'wall-level') { setWallLevel(el.dataset.v); app.querySelectorAll('[data-action="wall-level"]').forEach((b) => b.setAttribute('aria-pressed', String(b === el))); return; }
   if (a === 'save-gem') {
     const v = app.querySelector('#gem-key').value.trim();
     S.settings.geminiKey = v;
@@ -2563,6 +2575,13 @@ function onInput(e) {
 }
 
 async function onChange(e) {
+  if (e.target.matches?.('[data-wall-file]')) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try { await setWall(f); renderSettings(); toast('Đã đặt hình nền'); } catch { toast('Không đọc được ảnh này'); }
+    return;
+  }
   const qp = e.target.closest?.('[data-quote-photos]');
   if (qp) {
     const files = [...(qp.files || [])];

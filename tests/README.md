@@ -17,6 +17,7 @@ Cần Python 3, Playwright (`pip install playwright`) và Google Chrome hoặc C
 | Thư viện | thẻ sách có khung cập nhật % tải tại chỗ |
 | Giọng Google | dùng khi có key, SSML có mốc câu, đoạn đầu ngắn, tô câu, nút màn hình khoá, tắt màn hình vẫn phát, đổi tốc độ không tạo lại, đọc hết sách và tự lật, ghép câu qua trang, chuẩn bị trước không gửi trùng, đếm ký tự, tạm dừng nghe tiếp, key lỗi/hết mức miễn phí thì về giọng của máy, EPUB, Cài đặt (key, danh sách giọng, nghe thử) |
 | Nền | 5 lựa chọn, Kem/Xám xanh đổi nền app và thanh trạng thái, giữ sau khi mở lại, giá trị lạ về theo máy, trang PDF sách chữ nhuộm màu giấy, chữ EPUB đổi theo nền |
+| Hình nền | chọn ảnh thì hiện sau nội dung, ảnh xem trước, độ rõ, giữ sau khi mở lại, bỏ hình nền |
 | Đồng bộ | lần đầu tạo file, không đổi thì không tải/ghi, sửa trên máy thì chỉ ghi, máy khác sửa thì tải về gộp, dữ liệu máy bị xoá thì không ghi đè mất dữ liệu |
 
 ## File
