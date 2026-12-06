@@ -292,6 +292,69 @@ def test_library(ctx):
     pg.close()
 
 
+def test_ui_v119(ctx):
+    """v1.19.0: màu chủ đạo, font chữ chung, ly tiến độ (bộ truyện tính cả bộ), ống streak, 7 ống ở Thống kê, tai nghe gợn sóng."""
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'ui119: {e}'))
+    pg.goto(f'{BASE}/index.html#/settings'); pg.wait_for_timeout(1500)
+    check('Màu chủ đạo: mặc định Aqua Splash', pg.evaluate("document.documentElement.dataset.accent") == 'aqua')
+    check('Màu chủ đạo: đủ 4 lựa chọn', pg.evaluate("[...document.querySelectorAll('[data-action=accent-set]')].map(b=>b.dataset.v).join(',')") == 'aqua,blue,indigo,graphite')
+    pg.click('[data-action="accent-set"][data-v="indigo"]')
+    acc = pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()")
+    check('Màu chủ đạo: đổi sang Chàm', acc.lower() == '#4f46e5' and pg.get_attribute('[data-action="accent-set"][data-v="indigo"]', 'aria-checked') == 'true', acc)
+    check('Font: đủ 5 lựa chọn', pg.evaluate("[...document.querySelectorAll('[data-action=font-set]')].map(b=>b.dataset.v).join(',')") == 'serif,sans,literata,bevietnam,bitter')
+    check('Font: lần đầu lấy theo font đọc cũ (Có chân)', pg.evaluate("localStorage.getItem('font')") == 'serif')
+    pg.click('[data-action="font-set"][data-v="literata"]'); pg.wait_for_timeout(800)
+    ff = pg.evaluate("getComputedStyle(document.body).fontFamily")
+    loaded = pg.evaluate("document.fonts.ready.then(() => document.fonts.check('400 16px Literata', 'Đọc sách ấn tượng'))")
+    check('Font: Literata áp cho cả app và tải được (đủ dấu)', 'Literata' in ff and loaded, ff)
+    pg.reload(); pg.wait_for_timeout(1200)
+    check('Màu chủ đạo + font: giữ sau khi mở lại', pg.evaluate("[document.documentElement.dataset.accent, document.documentElement.dataset.font].join()") == 'indigo,literata')
+    pg.screenshot(path='/tmp/v119_settings.png', full_page=True)
+    pg.evaluate("window.setAccent('aqua')")
+    # Thư viện: bộ 2 tập, tập 1 xong, tập 2 đọc 50% -> cả bộ 75%. Phiên đọc hôm qua -> streak 1, hôm nay chưa đọc.
+    pg.evaluate("""(async () => { const { db } = await import('/js/db.js'); const now = Date.now();
+      await db.set('kv', 'library', { scannedAt: now, books: [
+        { id: 'v1', name: 'Bo X-V1.pdf', genre: 'Truyện tranh', size: 3000000 }, { id: 'v2', name: 'Bo X-V2.pdf', genre: 'Truyện tranh', size: 3000000 },
+        { id: 'b1', name: 'Sach A.pdf', genre: 'Văn học', size: 2000000 }] });
+      await db.set('progress', 'v1', { page: 40, last: 40, total: 40, finished: true, updatedAt: now - 9e5 });
+      await db.set('progress', 'v2', { page: 20, last: 20, total: 40, updatedAt: now });
+      const y = now - 864e5; await db.set('sessions', null, { id: 's1', bookId: 'v2', start: y, end: y + 18e5, activeSec: 1800, kind: 'pdf' });
+    })()""")
+    pg.goto(f'{BASE}/index.html#/'); pg.reload(); pg.wait_for_timeout(2000)
+    v = pg.evaluate("(() => { const c=document.querySelector('.vessel'); return c ? [c.style.getPropertyValue('--p'), c.querySelector('.vessel-pct').textContent] : null; })()")
+    check('Ly tiến độ: bộ truyện tính theo cả bộ (75%)', v == ['75%', '75%cả bộ'], str(v))
+    check('Thẻ bộ: ghi % cả bộ', '75% cả bộ' in pg.inner_text('.series'))
+    check('Ống streak: mức nước theo phút', pg.evaluate("[...document.querySelectorAll('.cells i')].some(i => i.style.getPropertyValue('--h') === '33%')"))
+    pg.screenshot(path='/tmp/v119_lib.png', full_page=True)
+    pg.goto(f'{BASE}/index.html#/stats'); pg.wait_for_timeout(1500)
+    check('Thống kê: 7 ống phút đọc', pg.evaluate("document.querySelectorAll('.tubes .tube').length") == 7)
+    check('Thống kê: hôm nay chưa đọc thì cảnh báo kèm nút Đọc tiếp', pg.is_visible('.streak-warn') and 'Đọc tiếp' in pg.inner_text('.streak-warn a'))
+    pg.screenshot(path='/tmp/v119_stats.png', full_page=True)
+    pg.evaluate("window.setTheme('dark')"); pg.wait_for_timeout(300)
+    pg.screenshot(path='/tmp/v119_stats_dark.png', full_page=True)
+    pg.goto(f'{BASE}/index.html#/'); pg.wait_for_timeout(1200)
+    pg.screenshot(path='/tmp/v119_lib_dark.png', full_page=True)
+    pg.evaluate("window.setTheme('system')")
+    pg.close()
+    pe = open_reader(ctx, 'epub')
+    pe.evaluate("import('/js/fonts.js').then(m => m.setFont('bitter'))"); pe.wait_for_timeout(1200)
+    eff = pe.evaluate("(() => { const d = R.ttsContents().doc; return d.fonts.ready.then(() => [getComputedStyle(d.body).fontFamily, d.fonts.check('400 16px Bitter', 'Ấn tượng')]); })()")
+    check('Font: đổi font thì trang EPUB đổi theo (Bitter, đủ dấu)', 'Bitter' in eff[0] and eff[1], str(eff))
+    check('Font: bảng Aa đánh dấu đúng font', pe.get_attribute('.rd-panel [data-font="bitter"]', 'aria-pressed') == 'true')
+    pe.screenshot(path='/tmp/v119_epub.png')
+    pe.evaluate("import('/js/fonts.js').then(m => m.setFont('serif'))")
+    pe.close()
+    pr = open_reader(ctx, 'pdf')
+    pr.evaluate("document.querySelector('.rd').classList.add('tts-on')")
+    an = pr.evaluate("getComputedStyle(document.querySelector('.rd-tts-btn'), '::after').animationName")
+    check('Đang nghe: nút tai nghe gợn sóng', an == 'twave', an)
+    pr.evaluate("document.querySelector('.rd').classList.remove('tts-on')")
+    p = pr.evaluate("document.querySelector('.rd-slider').style.getPropertyValue('--p')")
+    check('Trình đọc: thanh vị trí có mực theo tiến độ', p.endswith('%'), p)
+    pr.screenshot(path='/tmp/v119_pdf.png')
+    pr.close()
+
 
 # ---------- Giọng Google (yêu cầu tới texttospeech.googleapis.com được trả lời giả) ----------
 SILENCE_B64 = __import__('base64').b64encode(open(os.path.join(TESTS, 'samples', 'silence.mp3'), 'rb').read()).decode()
@@ -451,6 +514,7 @@ with sync_playwright() as p:
     test_settings(ctx)
     test_theme(ctx)
     test_library(ctx)
+    test_ui_v119(ctx)
     ctx.close()
     test_sync(b)
     test_cloud(b)

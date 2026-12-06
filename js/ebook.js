@@ -5,15 +5,12 @@
 // nên tiến độ và thống kê giữa Fold, tablet và laptop vẫn khớp nhau.
 import '../vendor/foliate/view.js';
 import { Overlayer } from '../vendor/foliate/overlayer.js';
-import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml } from './ui.js';
+import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml, fillSlider } from './ui.js';
 import { Listener, buildDomChunk } from './tts.js';
+import { FONTS, FONT_KEYS, fontPref, fontStack, fontFaceCss, setFont } from './fonts.js';
 
 export const REFLOW_FORMATS = ['epub', 'mobi', 'prc', 'azw3', 'azw'];
 export const REFLOW_DEFAULT = { size: 100, font: 'serif', spacing: 'normal', flow: 'paginated' };
-const FONTS = {
-  serif: "'Noto Serif', 'Source Serif Pro', Georgia, 'Times New Roman', serif",
-  sans: "system-ui, Roboto, 'Segoe UI', 'Noto Sans', Arial, sans-serif",
-};
 const SPACING = { tight: 1.35, normal: 1.6, loose: 1.9 };
 const SIZE_MIN = 70;
 const SIZE_MAX = 220;
@@ -29,14 +26,19 @@ function stripScripts(s) {
     .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"');
 }
 
+// Font đang dùng: lựa chọn chung của app trên máy này (Cài đặt → Font chữ); chưa chọn thì theo tuỳ chọn chữ cũ của sách.
+const curFont = (st) => fontPref() || (FONTS[st.font] ? st.font : 'serif');
+
 function contentCss(st, c) {
+  const font = curFont(st);
   const size = Math.round(16 * (st.size / 100) * 10) / 10;
   const lh = SPACING[st.spacing] || SPACING.normal;
   return `
+    ${fontFaceCss(font)}
     @namespace epub "http://www.idpf.org/2007/ops";
     html { color-scheme: ${c.dark ? 'dark' : 'light'}; font-size: ${size}px !important; }
     html, body { background: transparent !important; color: ${c.text} !important; }
-    body { font-family: ${FONTS[st.font] || FONTS.serif} !important; font-size: 1rem !important; }
+    body { font-family: ${fontStack(font)} !important; font-size: 1rem !important; }
     body * { color: inherit !important; background-color: transparent !important; font-family: inherit !important; }
     a:link, a:visited, a * { color: ${c.accent} !important; }
     p, li, blockquote, dd, dt, td { font-size: inherit !important; line-height: ${lh} !important; }
@@ -122,8 +124,7 @@ export class EbookReader {
             </div>
             <div class="seg" role="group" aria-label="Font chữ">
               <span class="seg-label">Font</span>
-              <button type="button" data-font="serif">Có chân</button>
-              <button type="button" data-font="sans">Không chân</button>
+              ${FONT_KEYS.map((k) => `<button type="button" data-font="${k}" style="font-family:${FONTS[k].stack.replace(/"/g, "'")}">${FONTS[k].label}</button>`).join('')}
             </div>
             <div class="seg" role="group" aria-label="Giãn dòng">
               <span class="seg-label">Giãn dòng</span>
@@ -181,7 +182,8 @@ export class EbookReader {
     this.panel.querySelector('[data-size="-1"]').disabled = st.size <= SIZE_MIN;
     this.panel.querySelector('[data-size="1"]').disabled = st.size >= SIZE_MAX;
     for (const k of ['font', 'spacing', 'flow']) {
-      this.panel.querySelectorAll(`[data-${k}]`).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[k] === st[k])));
+      const cur = k === 'font' ? curFont(st) : st[k];
+      this.panel.querySelectorAll(`[data-${k}]`).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[k] === cur)));
     }
     this.root.classList.toggle('eb-scrolled', st.flow === 'scrolled');
     markThemeSeg(this.panel);
@@ -374,6 +376,7 @@ export class EbookReader {
     this.label.textContent = `${this.loc.chapter ? `${this.loc.chapter} · ` : ''}${pct}%`;
     this.mini.textContent = `${pct}%`;
     if (!this.dragging) this.slider.value = String(Math.round(fraction * 1000));
+    fillSlider(this.slider);
     this.o.onActivity?.();
     this.o.onPosition?.({ page, last, total, finished, cfi: d.cfi, fraction });
     this.refreshBookmarks();
@@ -643,7 +646,7 @@ export class EbookReader {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.size) this.setStyle('size', Number(b.dataset.size));
-      else if (b.dataset.font) this.setStyle('font', b.dataset.font);
+      else if (b.dataset.font) { setFont(b.dataset.font); this.setStyle('font', b.dataset.font); }
       else if (b.dataset.spacing) this.setStyle('spacing', b.dataset.spacing);
       else if (b.dataset.flow) this.setStyle('flow', b.dataset.flow);
       else if (b.dataset.themeSet) { window.setTheme?.(b.dataset.themeSet); markThemeSeg(this.panel); }
@@ -654,6 +657,7 @@ export class EbookReader {
     this.slider.addEventListener('pointerdown', () => { this.dragging = true; clearTimeout(this.hideTimer); }, sig);
     window.addEventListener('pointerup', () => { if (this.dragging) { this.dragging = false; this.armHide(); } }, sig);
     this.slider.addEventListener('input', () => {
+      fillSlider(this.slider);
       this.label.textContent = `${Math.round(Number(this.slider.value) / 10)}%`;
     }, sig);
     this.slider.addEventListener('change', () => {
@@ -663,6 +667,7 @@ export class EbookReader {
     window.addEventListener('keydown', (e) => this.onKey(e), sig);
     // Đổi sáng/tối (trong app hoặc theo máy): tô lại màu chữ trong trang sách.
     window.addEventListener('themechange', () => { markThemeSeg(this.panel); this.applyStyles(); }, sig);
+    window.addEventListener('fontchange', () => { this.applyPanel(); this.applyStyles(); }, sig);
   }
 
   close() {

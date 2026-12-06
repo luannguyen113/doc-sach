@@ -1,7 +1,7 @@
 // Trình đọc PDF: 2 chế độ (Sách chữ / Truyện tranh), 1 hoặc 2 trang, lật phải→trái, đọc từng phần.
 // Mỗi trang = khung .rd-pg gồm: ảnh trang (canvas) + lớp highlight + lớp chữ trong suốt (để chọn chữ, highlight, tìm Google).
 import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
-import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml } from './ui.js';
+import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml, fillSlider } from './ui.js';
 import { Listener, splitSentences, detectLang } from './tts.js';
 
 const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
@@ -342,6 +342,7 @@ export class Reader {
     this.label.textContent = `${a === b ? a : `${a}–${b}`} / ${this.total} · ${pct}%`;
     this.mini.textContent = `${a === b ? a : `${a}–${b}`} / ${this.total}`;
     this.slider.value = String(a);
+    this.slider.style.setProperty('--p', `${pct}%`); // mực theo % đã đọc, khớp số trên nhãn
   }
 
   // ---------- Lớp chữ & highlight ----------
@@ -919,6 +920,7 @@ export class Reader {
     this.coverBox.addEventListener('change', () => this.setOption('coverAlone', this.coverBox.checked), sig);
     this.slider.addEventListener('change', () => this.goTo(Number(this.slider.value)), sig);
     this.slider.addEventListener('input', () => {
+      fillSlider(this.slider);
       const v = Number(this.slider.value);
       this.label.textContent = `${v} / ${this.total} · ${Math.round((v / this.total) * 100)}%`;
     }, sig);

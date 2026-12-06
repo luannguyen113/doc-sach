@@ -1,21 +1,24 @@
 // Service worker: lưu vỏ app để mở được khi offline. Sách lưu riêng trong bộ nhớ của app (OPFS), không qua đây.
-const VERSION = 'v1.18.0';
+const VERSION = 'v1.19.0';
 const SHELL = `shell-${VERSION}`;
 const VENDOR = 'vendor-pdfjs-6.5.438-foliate-78914ae';
 
 const SHELL_FILES = [
-  './', './index.html', './manifest.webmanifest', './css/app.css',
+  './', './index.html', './manifest.webmanifest', './css/app.css', './css/fonts.css',
   './js/app.js', './js/config.js', './js/db.js', './js/auth.js', './js/drive.js',
-  './js/storage.js', './js/sync.js', './js/reader.js', './js/ui.js', './js/articles.js', './js/stats.js', './js/paper.js', './js/highlights.js', './js/podcast.js', './js/ratings.js', './js/ebook.js', './js/theme.js', './js/bookmarks.js', './js/tts.js', './js/cloudtts.js', './js/wallpaper.js',
+  './js/storage.js', './js/sync.js', './js/reader.js', './js/ui.js', './js/articles.js', './js/stats.js', './js/paper.js', './js/highlights.js', './js/podcast.js', './js/ratings.js', './js/ebook.js', './js/theme.js', './js/bookmarks.js', './js/tts.js', './js/cloudtts.js', './js/wallpaper.js', './js/fonts.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
 const FOLIATE = ['view.js', 'epubcfi.js', 'progress.js', 'overlayer.js', 'text-walker.js', 'paginator.js', 'fixed-layout.js',
   'epub.js', 'mobi.js', 'fb2.js', 'comic-book.js', 'vendor/zip.js', 'vendor/fflate.js'].map((f) => `./vendor/foliate/${f}`);
+// Font đóng gói (v1.19.0): lưu sẵn để đổi font khi offline vẫn hiện đúng.
+const FONT_FILES = ['literata', 'be-vietnam-pro', 'bitter'].flatMap((f) => ['latin', 'vietnamese'].flatMap((s) =>
+  ['400-normal', '700-normal', '400-italic'].map((w) => `./fonts/${f}-${s}-${w}.woff2`)));
 const VENDOR_FILES = ['./vendor/pdfjs/pdf.min.mjs', './vendor/pdfjs/pdf.worker.min.mjs', ...FOLIATE];
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
-    await (await caches.open(SHELL)).addAll(SHELL_FILES.map((u) => new Request(u, { cache: 'reload' })));
+    await (await caches.open(SHELL)).addAll([...SHELL_FILES, ...FONT_FILES].map((u) => new Request(u, { cache: 'reload' })));
     await (await caches.open(VENDOR)).addAll(VENDOR_FILES);
     self.skipWaiting();
   })());

@@ -124,3 +124,12 @@ export function bookmarkListHtml(list) {
     <li><button type="button" class="bm-go" data-bm="${esc(b.id)}"><strong>${esc(b.label || `Trang ${b.page}`)}</strong>${b.excerpt ? `<span class="muted sm">${esc(b.excerpt)}</span>` : ''}</button>
     <button type="button" class="icon-btn sm" data-bm-del="${esc(b.id)}" aria-label="Xoá dấu trang">×</button></li>`).join('')}</ol>`;
 }
+
+// v1.19.0: thanh kéo vị trí trong trình đọc là một "ống" có mực nước theo tiến độ (biến CSS --p).
+export function fillSlider(el) {
+  if (!el) return;
+  const min = Number(el.min) || 0;
+  const max = Number(el.max) || 0;
+  const p = max > min ? ((Number(el.value) - min) / (max - min)) * 100 : 0;
+  el.style.setProperty('--p', `${Math.max(0, Math.min(100, p)).toFixed(1)}%`);
+}

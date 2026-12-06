@@ -153,7 +153,32 @@ function compare(cur, prev, unit, prevLabel) {
 
 const level = (min) => (min <= 0 ? 0 : min < 20 ? 1 : min < 40 ? 2 : 3);
 
-export function renderStatsHtml(st, { readingRows }) {
+// v1.19.0: 7 ống phút đọc (6 ngày trước + hôm nay) và cảnh báo khi hôm nay chưa đọc mà streak đang chạy.
+const WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+function weekTubesHtml(st, cont) {
+  const days = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const k = dayKey(d.getTime());
+    days.push({ k, min: Math.round(st.daily?.get(k) || 0), label: WD[d.getDay()], today: i === 0 });
+  }
+  const max = Math.max(60, ...days.map((x) => x.min));
+  const total = days.reduce((a, x) => a + x.min, 0);
+  const active = days.filter((x) => x.min > 0).length;
+  const todayRead = days[6].min > 0 || st.daily?.has(days[6].k);
+  const warn = !todayRead && st.streak > 0
+    ? `<div class="banner warn streak-warn" role="status"><div><strong>Hôm nay chưa đọc phút nào</strong><br><span class="muted sm">Streak ${st.streak} ngày sẽ đứt lúc 0:00 nếu không có phiên đọc hoặc nghe.</span></div>${cont ? `<a class="btn primary" href="${cont.href}">Đọc tiếp ${esc(cont.title)}</a>` : ''}</div>`
+    : '';
+  const fmt = total >= 60 ? `${nf1(total / 60)} giờ` : `${total} phút`;
+  return `${warn}
+    <section class="card glass week" aria-label="Phút đọc 7 ngày gần nhất">
+      <div class="streak-head"><div><span class="big tnum">${fmt}</span> <span class="muted sm">7 ngày gần nhất (ô viền đứt là hôm nay)</span></div></div>
+      <div class="tubes">${days.map((x) => `<div class="tube-col${x.today ? ' today' : ''}"><span class="tnum xs">${x.min}′</span><i class="tube" style="--h:${Math.round((x.min / max) * 100)}%" title="${x.k}: ${x.min} phút"></i><span class="muted xs">${x.label}</span></div>`).join('')}</div>
+      <p class="read">Có đọc ${active}/7 ngày -> ${active === 7 ? 'đủ cả tuần.' : todayRead ? 'giữ nhịp tốt.' : 'đọc hôm nay để giữ streak.'}</p>
+    </section>`;
+}
+
+export function renderStatsHtml(st, { readingRows, cont }) {
   const P = PERIODS[st.period];
   const dur = fmtDuration(st.cur.minutes);
   const avg = st.cur.count ? Math.round(st.cur.minutes / st.cur.count) : 0;
@@ -202,6 +227,7 @@ export function renderStatsHtml(st, { readingRows }) {
       </div>
     </header>
     <main class="main stats">
+      ${weekTubesHtml(st, cont)}
       <section class="kpis" aria-label="Chỉ số chính">
         <div class="card kpi"><span class="big tnum">${st.streak}</span><span class="muted xs">ngày streak · dài nhất ${st.longest}</span></div>
         <div class="card kpi"><span class="big tnum">${dur.num}</span><span class="muted xs">${dur.unit} đọc · ${P.label.toLowerCase()}</span></div>

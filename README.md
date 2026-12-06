@@ -102,3 +102,11 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - `vendor/foliate`: foliate-js (MIT, xem `vendor/foliate/LICENSE` và `VERSION.txt`), chỉ gồm các file cần cho EPUB/MOBI.
 
 Không cần build: đây là các file tĩnh, đăng bằng GitHub Pages.
+
+## Giao diện kính lỏng + "ly tiến độ", màu chủ đạo, font chữ (v1.19.0)
+- Kính mờ chỉ ở lớp điều khiển: thanh tab nổi, nút trên đầu, thanh trên/dưới và bảng **Aa** khi đọc. Chữ trong sách và thẻ sách trong danh sách vẫn nền đặc.
+- **Ly tiến độ**: thẻ Đọc tiếp có mực nước dâng theo % đã đọc (sóng chạy một lần khi mở Thư viện rồi đứng yên). Bộ nhiều tập tính **cả bộ** = (số tập xong + phần tập đang đọc) / số tập trong thư viện; thẻ bộ ghi thêm “% cả bộ”. Sách giấy: mặt nước phẳng.
+- Streak 14 ngày thành 14 ống, mức nước theo số phút (đầy ở 90 phút). Thống kê có thêm 7 ống phút đọc; hôm nay chưa đọc mà streak đang chạy thì hiện cảnh báo kèm nút **Đọc tiếp**.
+- Đang nghe sách: nút tai nghe gợn sóng. Thanh kéo vị trí trong trình đọc là một ống có mực theo tiến độ.
+- **Cài đặt → Màu chủ đạo**: Aqua Splash (mặc định, màu của năm 2027 theo Pantone), Xanh dương, Chàm, Than chì. Chỉ tô phần tiến độ; cảnh báo giữ màu riêng. Riêng từng máy.
+- **Cài đặt → Font chữ** (hoặc bảng Aa khi đọc EPUB): Có chân, Không chân, **Literata**, **Be Vietnam Pro**, **Bitter**. Đổi cả màn ngoài lẫn trang sách EPUB/MOBI/PRC; PDF giữ font trong file. 3 font sau đóng gói trong `fonts/` (SIL OFL 1.1), đủ dấu tiếng Việt, đọc được offline. Lần đầu lấy theo font đọc EPUB đã chọn trước đây. Riêng từng máy.

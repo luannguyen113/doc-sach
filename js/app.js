@@ -27,6 +27,7 @@ import { loadRatings, saveRating, markPending, deleteRating, ratingOf, rKey } fr
 import { loadBookmarks, addBookmark, deleteBookmarks, bookmarksOf } from './bookmarks.js';
 import { loadWall, setWall, clearWall, hasWall, wallUrl, wallLevel, setWallLevel, LEVELS as WALL_LEVELS } from './wallpaper.js';
 import { ttsSupported, getVoices, voicesFor, pickVoice, saveVoice, langLabel, speakSample } from './tts.js';
+import { FONTS, FONT_KEYS, fontPref, setFont } from './fonts.js';
 import { synth as cloudSynth, listVoices, voiceLabel, monthKey, FREE_CHARS, WARN_CHARS, DEFAULT_VOICE } from './cloudtts.js';
 
 const app = document.getElementById('app');
@@ -92,6 +93,11 @@ async function boot() {
   S.highlights = await loadHighlights();
   S.ratings = await loadRatings();
   S.bookmarks = await loadBookmarks();
+  // v1.19.0: font chữ dùng chung cho app và trang sách. Lần đầu: lấy theo font đọc EPUB đã chọn trước đây.
+  if (!fontPref()) {
+    const rf = (await getPref('reflow'))?.font;
+    setFont(FONTS[rf] ? rf : 'serif');
+  }
   const gk = await getPref('geminiKey');
   if (gk != null && !S.settings.geminiKey) S.settings.geminiKey = gk;
   if (settings) S.settings = { ...S.settings, ...settings };
@@ -217,6 +223,7 @@ function nextVolume(b) {
 
 const isFinished = (id) => Boolean(S.progress[id]?.finished);
 // Sách dàn chữ (EPUB, MOBI, PRC, AZW3) mở bằng trình đọc riêng; thư viện cũ chưa có `format` thì coi là PDF.
+const ACCENTS = [['aqua', 'Aqua Splash', 'Màu của năm 2027 (Pantone)'], ['blue', 'Xanh dương', 'Màu cũ của app'], ['indigo', 'Chàm', 'Sâu, hợp đọc đêm'], ['graphite', 'Than chì', 'Tối giản nhất']];
 const REFLOW = ['epub', 'mobi', 'prc', 'azw3', 'azw'];
 const fmtOf = (b) => b?.format || 'pdf';
 const isReflow = (b) => REFLOW.includes(fmtOf(b));
@@ -493,6 +500,20 @@ function progressText(b) {
   return `Trang ${p.page} / ${p.total} · ${pctOf(p)}%`;
 }
 
+// Ly tiến độ (v1.19.0): mực nước = đã đọc bao nhiêu. Bộ nhiều tập: (số tập xong + phần tập đang đọc) / tổng số tập có trong thư viện.
+function seriesPct(b) {
+  const x = info(b);
+  if (!x.series) return null;
+  const vols = S.books.map(info).filter((v) => v.series === x.series && v.genre === b.genre);
+  if (vols.length < 2) return null;
+  const sum = vols.reduce((a, v) => { const p = S.progress[v.id]; return a + (isFinished(v.id) ? 1 : p ? pctOf(p) / 100 : 0); }, 0);
+  return Math.round((sum / vols.length) * 100);
+}
+
+function vesselPct(pct, series) {
+  return `<span class="vessel-pct tnum" aria-hidden="true">${pct}%${series ? '<small>cả bộ</small>' : ''}</span>`;
+}
+
 function bar(pct) {
   return `<div class="bar" role="img" aria-label="Tiến độ ${pct}%"><i style="width:${pct}%"></i></div>`;
 }
@@ -537,8 +558,10 @@ function renderLibrary() {
   const contHtml = usePaper ? paperContinueCard(contPaper) : cont ? (() => {
     const p = S.progress[cont.id];
     const pct = p ? pctOf(p) : 0;
+    const sp = seriesPct(cont); // v1.19.0: bộ nhiều tập thì mực nước tính theo cả bộ
+    const lv = sp ?? pct;
     return `<section aria-label="Đọc tiếp"><h2 class="h2">Đọc tiếp</h2>
-      <div class="card cont">
+      <div class="card cont vessel" style="--p:${lv}%">${vesselPct(lv, sp != null)}
         <a href="#/read/${encodeURIComponent(cont.id)}" class="cont-link" aria-label="Đọc tiếp ${esc(displayTitle(cont))}">${cover(cont, 'cover lg')}</a>
         <div class="cont-body">
           <strong class="t">${esc(displayTitle(cont))}</strong>
@@ -599,7 +622,7 @@ function renderLibrary() {
             <div><span class="big tnum">${st.streak}</span> <span class="muted sm">ngày đọc liên tiếp</span></div>
             <span class="muted sm tnum">Hôm nay ${st.today} phút</span>
           </div>
-          <div class="cells">${st.days.map((d) => `<i class="lv${level(d.min)}" title="${d.key}: ${d.min} phút"></i>`).join('')}</div>
+          <div class="cells">${st.days.map((d) => `<i class="lv${level(d.min)}" style="--h:${tubeH(d.min)}%" title="${d.key}: ${d.min} phút"></i>`).join('')}</div>
           <div class="cells-foot muted xs"><span>14 ngày trước</span><span>Hôm nay</span></div>
         </section>
         ${contHtml}
@@ -611,6 +634,8 @@ function renderLibrary() {
 }
 
 const level = (min) => (min <= 0 ? 0 : min < 20 ? 1 : min < 40 ? 2 : 3);
+// Ống streak: mức nước theo số phút (đầy ống ở 90 phút), có đọc thì luôn thấy ít nhất một vạch.
+const tubeH = (min) => (min > 0 ? Math.max(12, Math.min(100, Math.round((min / 90) * 100))) : 0);
 
 function syncLine() {
   const parts = [];
@@ -693,7 +718,7 @@ function paperRow(b, inSeries) {
 function paperContinueCard(b) {
   const pct = paperPct(b);
   return `<section aria-label="Đọc tiếp"><h2 class="h2">Đọc tiếp</h2>
-    <div class="card cont">
+    <div class="card cont vessel flat" style="--p:${pct}%">${vesselPct(pct, false)}
       <a href="#/paper/${encodeURIComponent(b.id)}" class="cont-link" aria-label="${esc(paperTitle(b))}">${paperCover(b, 'cover lg')}</a>
       <div class="cont-body">
         <strong class="t">${esc(paperTitle(b))}</strong>
@@ -1216,7 +1241,7 @@ function seriesCard(g) {
   return `<div class="card series">
     <button type="button" class="series-head" data-action="toggle" data-key="${esc(key)}" aria-expanded="${open}">
       <span class="t">${esc(g.series)}</span>${ratePill(pdfTarget(items[0]).key)}
-      <span class="muted sm tnum">${done} / ${items.length} tập xong</span>
+      <span class="muted sm tnum">${done} / ${items.length} tập xong · ${seriesPct(items[0]) ?? 0}% cả bộ</span>
       ${icon('chevron', 18)}
     </button>
     <div class="segs" style="grid-template-columns:repeat(${items.length},minmax(0,1fr))">${segs}</div>
@@ -1925,7 +1950,9 @@ function renderStats() {
     const pct = paperPct(pb);
     rows.push(`<div class="gbar"><div class="gbar-head"><span>${esc(paperTitle(pb))} <span class="pill">Sách giấy</span></span><span class="muted tnum">${pct}%</span></div>${bar(pct)}</div>`);
   }
-  app.innerHTML = `<div class="page wide">${renderStatsHtml(st, { readingRows: rows.join('') })}${nav('stats')}</div>`;
+  const cb = continueBook();
+  const cont = cb ? { href: `#/read/${encodeURIComponent(cb.id)}`, title: displayTitle(cb) } : null;
+  app.innerHTML = `<div class="page wide">${renderStatsHtml(st, { readingRows: rows.join(''), cont })}${nav('stats')}</div>`;
 }
 
 // ---------------- Màn Cài đặt ----------------
@@ -1941,6 +1968,16 @@ async function renderSettings() {
         <section class="card form">
           ${themeSegHtml()}
           <p class="muted xs">Riêng từng máy. Kem dịu mắt khi đọc lâu; Xám xanh giảm chói khi đọc ban ngày; Theo máy chỉ đổi giữa Sáng và Tối. Trang PDF sách chữ đổi theo màu nền (Tối thì đảo màu); truyện tranh giữ nguyên màu.</p>
+        </section>
+        <section class="card form" aria-label="Màu chủ đạo">
+          <p><strong>Màu chủ đạo</strong></p>
+          <div class="acc-grid" role="radiogroup" aria-label="Màu chủ đạo">${ACCENTS.map(([v, l, d]) => `<button type="button" role="radio" class="acc-opt" data-action="accent-set" data-v="${v}" data-acc="${v}" aria-checked="${(window.accentPref?.() || 'aqua') === v}"><span class="acc-cup" aria-hidden="true"><i></i></span><span class="acc-name">${l}</span><span class="muted xs">${d}</span></button>`).join('')}</div>
+          <p class="muted xs">Chỉ tô phần tiến độ: mực nước, thanh tiến độ, tab đang chọn. Cảnh báo giữ màu riêng. Riêng từng máy.</p>
+        </section>
+        <section class="card form" aria-label="Font chữ">
+          <p><strong>Font chữ</strong></p>
+          <div class="font-list" role="radiogroup" aria-label="Font chữ">${FONT_KEYS.map((k) => `<button type="button" role="radio" class="font-opt" data-action="font-set" data-v="${k}" aria-checked="${fontPref() === k}" style="font-family:${FONTS[k].stack.replace(/"/g, "'")}"><span class="font-name">${FONTS[k].label}</span><span class="font-sample">Đọc sách mỗi ngày – Ấn tượng, dữ dội</span></button>`).join('')}</div>
+          <p class="muted xs">Đổi cả màn ngoài lẫn trang sách EPUB, MOBI, PRC. PDF giữ font trong file. Literata, Be Vietnam Pro, Bitter có sẵn trong app, đọc được offline. Riêng từng máy.</p>
         </section>
         <section class="card form" aria-label="Hình nền">
           <p><strong>Hình nền</strong></p>
@@ -2382,6 +2419,8 @@ async function onClick(e) {
   const a = el.dataset.action;
   const id = el.dataset.id;
   if (a === 'signin') return signIn();
+  if (a === 'accent-set') { window.setAccent?.(el.dataset.v); app.querySelectorAll('[data-action="accent-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); return; }
+  if (a === 'font-set') { setFont(el.dataset.v); app.querySelectorAll('[data-action="font-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); return; }
   if (a === 'art-add') return addFromInput();
   if (a === 'paper-new') return openPaperEditor(null);
   if (a === 'paper-edit') return openPaperEditor(S.paper[id]);
