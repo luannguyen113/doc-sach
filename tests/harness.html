@@ -32,7 +32,8 @@ if (kind === 'pdf') {
   await r.open({ length: buf.byteLength, read: async (s, e) => buf.slice(s, e), chunk: 65536 });
 } else {
   const { EbookReader } = await import('/js/ebook.js');
-  const blob = await (await fetch('/tests/samples/book.epub')).blob();
+  const f = new URLSearchParams(location.search).get('f') || 'book.epub';
+  const blob = await (await fetch('/tests/samples/' + f)).blob();
   const r = new EbookReader(host, { ...common });
   window.R = r;
   await r.open(new File([blob], 'book.epub'));

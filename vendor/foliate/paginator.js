@@ -605,7 +605,8 @@ export class Paginator extends HTMLElement {
                 if (!range) return
                 const sel = doc.getSelection()
                 if (!sel.rangeCount) return
-                if (isPointerSelecting && sel.type === 'Range')
+                // [doc-sach] attribute no-select-turn: không tự lật trang khi đang bôi chọn bằng tay
+                if (isPointerSelecting && sel.type === 'Range' && !this.hasAttribute('no-select-turn'))
                     checkPointerSelection(range, sel)
                 else if (isKeyboardSelecting) {
                     const selRange = sel.getRangeAt(0).cloneRange()
@@ -833,6 +834,11 @@ export class Paginator extends HTMLElement {
         if (state.pinched) return
         state.pinched = globalThis.visualViewport.scale > 1
         if (this.scrolled || state.pinched) return
+        // [doc-sach] đang có đoạn chữ được chọn: kéo tay là để chỉnh phần chọn, không trượt trang
+        if (this.hasAttribute('no-select-turn')) {
+            const s = this.#view?.document?.getSelection?.()
+            if (s && !s.isCollapsed) return
+        }
         if (e.touches.length > 1) {
             if (this.#touchScrolled) e.preventDefault()
             return

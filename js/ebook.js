@@ -143,12 +143,18 @@ export class EbookReader {
         <div class="rd-stage" aria-label="Nội dung sách"></div>
         <div class="rd-msg" hidden><p></p><button type="button" class="btn"></button></div>
         <div class="rd-mini tnum" aria-hidden="true"></div>
-        <div class="rd-selbar" role="toolbar" aria-label="Thao tác với đoạn chữ đã chọn" hidden>
+        <div class="rd-selbar has-grow" role="toolbar" aria-label="Thao tác với đoạn chữ đã chọn" hidden>
+          <div class="sel-grow">
+            <button type="button" data-grow="sentence">Cả câu</button>
+            <button type="button" data-grow="para">Cả đoạn</button>
+          </div>
+          <div class="sel-main">
           <button type="button" data-sel="highlight">${icon('marker', 18)}<span>Highlight</span></button>
           <button type="button" data-sel="note">${icon('note', 18)}<span>Ghi chú</span></button>
           <button type="button" data-sel="listen">${icon('headphones', 18)}<span>Nghe</span></button>
           <button type="button" data-sel="search">${icon('search', 18)}<span>Tìm Google</span></button>
           <button type="button" data-sel="copy">${icon('copy', 18)}<span>Sao chép</span></button>
+          </div>
         </div>
         <footer class="rd-bottom">
           <button type="button" class="nav-btn rd-left" aria-label="Trang trước">${icon('back')}<span>Trang trước</span></button>
@@ -216,7 +222,7 @@ export class EbookReader {
     const text = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().replace(/\s+/g, ' ').trim() : '';
     if (text) {
       clearTimeout(this.selHideTimer);
-      this.sel = { doc, index, range: sel.getRangeAt(0).cloneRange(), text };
+      this.sel = { doc, index, range: sel.getRangeAt(0).cloneRange(), text, grown: !!this.growText && text === this.growText };
       this.selBar.hidden = false;
       this.placeSelBar();
       clearTimeout(this.hideTimer);
@@ -233,9 +239,14 @@ export class EbookReader {
     const bar = this.selBar;
     if (!s || bar.hidden) return;
     const fr = s.doc.defaultView?.frameElement?.getBoundingClientRect();
-    const rects = [...s.range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
-    if (!fr || !rects.length) return;
     const root = this.root.getBoundingClientRect();
+    let rects = [...s.range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    // Phần chọn kéo sang trang sau (vd "Cả đoạn"): chỉ đặt thanh theo phần đang nhìn thấy.
+    if (fr) {
+      const seen = rects.filter((r) => r.right + fr.left > root.left && r.left + fr.left < root.right);
+      if (seen.length) rects = seen;
+    }
+    if (!fr || !rects.length) return;
     const top = Math.min(...rects.map((r) => r.top)) + fr.top - root.top;
     const bottom = Math.max(...rects.map((r) => r.bottom)) + fr.top - root.top;
     const left = Math.min(...rects.map((r) => r.left)) + fr.left - root.left;
@@ -256,8 +267,38 @@ export class EbookReader {
   hideSelBar() {
     clearTimeout(this.selHideTimer);
     this.sel = null;
+    this.growText = '';
     this.selBarBusy = false;
     if (this.selBar) this.selBar.hidden = true;
+  }
+
+  // Phần chọn dùng khi bấm nút: chọn bằng tay thì cắt gọn trong trang đang xem (thấy gì lưu nấy);
+  // chọn bằng "Cả câu"/"Cả đoạn" thì giữ trọn, kể cả phần nằm ở trang sau.
+  effSel(s) {
+    const vis = this.visRange;
+    if (!s || s.grown || !vis || vis.startContainer?.ownerDocument !== s.doc) return { range: s?.range, text: s?.text };
+    try {
+      const r = s.range.cloneRange();
+      if (r.compareBoundaryPoints(Range.END_TO_END, vis) > 0) r.setEnd(vis.endContainer, vis.endOffset);
+      if (r.compareBoundaryPoints(Range.START_TO_START, vis) < 0) r.setStart(vis.startContainer, vis.startOffset);
+      const text = r.toString().replace(/\s+/g, ' ').trim();
+      if (!r.collapsed && text) return { range: r, text };
+    } catch { /* bỏ qua */ }
+    return { range: s.range, text: s.text };
+  }
+
+  // Mở rộng phần chọn ra cả câu / cả đoạn, không cần kéo tay.
+  grow(kind) {
+    const s = this.sel;
+    if (!s) return;
+    const r = kind === 'para' ? paraRange(s.doc, s.range) : sentenceRange(s.doc, s.range);
+    if (!r) return;
+    const text = r.toString().replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    this.growText = text;
+    try { const sel = s.doc.getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch { /* bỏ qua */ }
+    this.sel = { ...s, range: r.cloneRange(), text, grown: true };
+    this.placeSelBar();
   }
 
   // ---------- Dấu trang ----------
@@ -295,6 +336,8 @@ export class EbookReader {
     this.stage.appendChild(view);
     await view.open(file);
     if (this.closed) { try { view.close(); } catch { /* bỏ qua */ } return; }
+    // Không tự lật / trượt trang khi đang bôi chọn chữ (sửa lỗi "trượt tay" ở sách có đoạn văn dài).
+    view.renderer?.setAttribute?.('no-select-turn', '');
     this.book = view.book;
     this.book.transformTarget?.addEventListener('data', ({ detail }) => {
       if (/html|xml|svg/i.test(detail.type || '')) {
@@ -372,6 +415,7 @@ export class EbookReader {
     const finished = fraction >= END_FRACTION;
     const chapter = d.tocItem?.label?.trim() || '';
     this.loc = { page, last, total, fraction, cfi: d.cfi, chapter, excerpt: excerptOf(d.range, chapter) };
+    this.visRange = d.range || null;
     const pct = Math.round(fraction * 100);
     this.label.textContent = `${this.loc.chapter ? `${this.loc.chapter} · ` : ''}${pct}%`;
     this.mini.textContent = `${pct}%`;
@@ -617,8 +661,11 @@ export class EbookReader {
     this.selBar.addEventListener('pointerdown', keep, sig);
     this.selBar.addEventListener('mousedown', (e) => e.preventDefault(), sig);
     this.selBar.addEventListener('click', (e) => {
+      const g = e.target.closest('[data-grow]');
+      if (g) { this.selBarBusy = false; this.grow(g.dataset.grow); return; }
       const b = e.target.closest('[data-sel]');
-      const s = this.sel;
+      const s0 = this.sel;
+      const s = s0 ? { ...s0, ...this.effSel(s0) } : null;
       this.selBarBusy = false;
       if (b?.dataset.sel === 'listen' && s) {
         const hint = { node: s.range.startContainer, offset: s.range.startOffset };
@@ -681,4 +728,82 @@ export class EbookReader {
     this.view = null;
     this.host.innerHTML = '';
   }
+}
+
+// ---------- Mở rộng phần chọn ----------
+const BLOCK_SEL = 'p, li, blockquote, dd, dt, td, th, h1, h2, h3, h4, h5, h6, pre, figcaption, div, section, body';
+const TERM = '.!?…';
+const CLOSERS = '”"’\'»)]';
+
+function blockOf(node) {
+  const el = node?.nodeType === 1 ? node : node?.parentElement;
+  return el?.closest?.(BLOCK_SEL) || el?.ownerDocument?.body || null;
+}
+
+function textNodes(block) {
+  const out = [];
+  const w = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) out.push(n);
+  return out;
+}
+
+// Vị trí ký tự (tính từ đầu khối) <-> (nút chữ, offset).
+function posOf(doc, block, node, offset) {
+  const r = doc.createRange();
+  r.setStart(block, 0);
+  r.setEnd(node, offset);
+  return r.toString().length;
+}
+function pointAt(nodes, pos) {
+  let acc = 0;
+  for (const n of nodes) {
+    if (pos <= acc + n.length) return [n, pos - acc];
+    acc += n.length;
+  }
+  const last = nodes[nodes.length - 1];
+  return [last, last.length];
+}
+
+export function paraRange(doc, range) {
+  const a = blockOf(range.startContainer);
+  const b = blockOf(range.endContainer);
+  if (!a || !b) return null;
+  const r = doc.createRange();
+  r.setStart(a, 0);
+  r.setEnd(b, b.childNodes.length);
+  return r;
+}
+
+export function sentenceRange(doc, range) {
+  const a = blockOf(range.startContainer);
+  const b = blockOf(range.endContainer);
+  if (!a || !b) return null;
+  const na = textNodes(a);
+  const nb = textNodes(b);
+  if (!na.length || !nb.length) return null;
+  const ta = na.map((n) => n.data).join('');
+  const tb = a === b ? ta : nb.map((n) => n.data).join('');
+  // Đầu câu: lùi tới dấu kết câu (. ! ? …) đứng trước khoảng trắng, rồi bỏ khoảng trắng.
+  let i = posOf(doc, a, range.startContainer, range.startOffset);
+  let start = 0;
+  for (let k = i - 1; k > 0; k--) {
+    if (/\s/.test(ta[k]) && (TERM.includes(ta[k - 1]) || (CLOSERS.includes(ta[k - 1]) && TERM.includes(ta[k - 2])))) { start = k; break; }
+  }
+  while (start < ta.length && /\s/.test(ta[start])) start++;
+  // Cuối câu: tiến tới dấu kết câu đầu tiên từ cuối phần chọn (kèm ngoặc/nháy đóng).
+  let j = posOf(doc, b, range.endContainer, range.endOffset);
+  let end = tb.length;
+  for (let k = Math.max(0, j - 1); k < tb.length; k++) {
+    if (TERM.includes(tb[k]) && (k + 1 >= tb.length || /\s/.test(tb[k + 1]) || CLOSERS.includes(tb[k + 1]))) {
+      end = k + 1;
+      while (end < tb.length && (TERM.includes(tb[end]) || CLOSERS.includes(tb[end]))) end++;
+      break;
+    }
+  }
+  while (end > 0 && /\s/.test(tb[end - 1])) end--;
+  if (end <= start && a === b) return null;
+  const r = doc.createRange();
+  r.setStart(...pointAt(na, start));
+  r.setEnd(...pointAt(nb, end));
+  return r;
 }

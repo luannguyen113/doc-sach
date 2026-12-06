@@ -1,1 +1,1 @@
-foliate-js commit 78914aef4466eb960965702401634c2cb348e9b1 (2026-05-01), MIT. Copied unmodified subset.
+foliate-js commit 78914aef4466eb960965702401634c2cb348e9b1 (2026-05-01), MIT. Copied subset; paginator.js has 2 small patches marked [doc-sach] (attribute no-select-turn).

@@ -1,5 +1,5 @@
 // Service worker: lưu vỏ app để mở được khi offline. Sách lưu riêng trong bộ nhớ của app (OPFS), không qua đây.
-const VERSION = 'v1.22.0';
+const VERSION = 'v1.23.0';
 const SHELL = `shell-${VERSION}`;
 const VENDOR = 'vendor-pdfjs-6.5.438-foliate-78914ae';
 

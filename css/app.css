@@ -304,6 +304,10 @@ dialog.sheet { max-height: 92dvh; overflow: auto; }
 .rd-selbar button { min-height: 48px; min-width: 48px; padding: 0 10px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   border: none; border-radius: 10px; background: transparent; color: inherit; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none; }
 .rd-selbar button:active { background: color-mix(in srgb, var(--btn-text) 15%, transparent); }
+.rd-selbar.has-grow { flex-direction: column; gap: 0; }
+.rd-selbar .sel-main { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.rd-selbar .sel-grow { display: flex; gap: 4px; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--btn-text) 18%, transparent); }
+.rd-selbar .sel-grow button { flex: 1; min-height: 44px; flex-direction: row; font-size: 13px; font-weight: 600; }
 
 /* Ghi chép: Bài viết | Highlight */
 .notes-seg { margin-bottom: 2px; }

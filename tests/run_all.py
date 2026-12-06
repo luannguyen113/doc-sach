@@ -209,6 +209,34 @@ def test_epub(ctx):
     pe.click('.rd-selbar [data-sel="highlight"]')
     pe.wait_for_timeout(200)
     check('EPUB: highlight đoạn chọn', ['sel', 'highlight', 'Câu thứ nhất'] in pe.evaluate('log'))
+    # v1.23.0: không tự lật/trượt trang khi bôi chọn; nút "Cả câu" / "Cả đoạn"; phần chọn bằng tay cắt gọn trong trang.
+    check('EPUB: tắt tự lật trang khi bôi chọn', pe.evaluate("R.view.renderer.hasAttribute('no-select-turn')"))
+    sel_set = """(() => { const d=R.ttsContents().doc; const p=[...d.querySelectorAll('p')][0];
+      const t=p.firstChild; const r=d.createRange(); r.setStart(t, 33); r.setEnd(t, 36); const sel=d.getSelection(); sel.removeAllRanges(); sel.addRange(r); })()"""
+    pe.evaluate(sel_set)
+    pe.wait_for_timeout(600)
+    check('EPUB: thanh chọn chữ có nút Cả câu, Cả đoạn', pe.is_visible('.rd-selbar [data-grow="sentence"]') and pe.is_visible('.rd-selbar [data-grow="para"]'))
+    pe.click('.rd-selbar [data-grow="sentence"]')
+    pe.wait_for_timeout(400)
+    got = pe.evaluate("R.ttsContents().doc.getSelection().toString()")
+    check('EPUB: Cả câu chọn trọn câu (qua chữ nghiêng)', got == 'Câu thứ hai có chữ nghiêng ở giữa.', repr(got))
+    check('EPUB: thanh vẫn hiện sau khi mở rộng', pe.is_visible('.rd-selbar [data-sel="highlight"]'))
+    pe.click('.rd-selbar [data-sel="highlight"]')
+    pe.wait_for_timeout(200)
+    check('EPUB: highlight cả câu', ['sel', 'highlight', 'Câu thứ hai có chữ nghiêng ở giữa.'] in pe.evaluate('log'), json.dumps(pe.evaluate('log')[-2:], ensure_ascii=False))
+    pe.evaluate(sel_set)
+    pe.wait_for_timeout(600)
+    pe.click('.rd-selbar [data-grow="para"]')
+    pe.wait_for_timeout(400)
+    got = pe.evaluate("R.ttsContents().doc.getSelection().toString()")
+    check('EPUB: Cả đoạn chọn trọn đoạn', got == 'Câu thứ nhất của chương một. Câu thứ hai có chữ nghiêng ở giữa.', repr(got))
+    pe.click('.rd-selbar [data-sel="copy"]')
+    pe.wait_for_timeout(200)
+    clip = pe.evaluate("""(() => { const d=R.ttsContents().doc; const ps=[...d.querySelectorAll('p')];
+      const vis=d.createRange(); vis.setStart(ps[0].firstChild,0); vis.setEnd(ps[0].firstChild, 12); R.visRange=vis;
+      const r=d.createRange(); r.setStart(ps[0].firstChild,0); r.setEnd(ps[1].firstChild, 5);
+      const a=R.effSel({ doc:d, range:r, text:'x', grown:false }).text; const b=R.effSel({ doc:d, range:r, text:'x', grown:true }).text; return [a,b]; })()""")
+    check('EPUB: chọn bằng tay thì cắt trong trang, Cả câu/Cả đoạn thì giữ trọn', clip == ['Câu thứ nhất', 'x'], repr(clip))
     pe.evaluate("R.showChrome(60000)")
     pe.click('.rd-bm')
     pe.wait_for_timeout(200)
