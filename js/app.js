@@ -35,6 +35,7 @@ const app = document.getElementById('app');
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
 
 const S = {
+  grpOpen: new Set(), // v1.20.0: nhóm đang mở ở màn Cài đặt (chỉ trong phiên)
   books: [],
   scannedAt: 0,
   libError: null,
@@ -1956,6 +1957,18 @@ function renderStats() {
 }
 
 // ---------------- Màn Cài đặt ----------------
+// Tóm tắt nhóm Giao diện khi đang thu gọn: Nền · Màu · Font · Hình nền.
+function refreshUiSummary() {
+  const el = app.querySelector('details.grp[data-grp="ui"] .grp-head .muted');
+  if (el) el.textContent = uiSummary();
+}
+
+function uiSummary() {
+  const TH = { system: 'Theo máy', light: 'Sáng', sepia: 'Kem', mist: 'Xám xanh', dark: 'Tối' };
+  const acc = ACCENTS.find(([v]) => v === (window.accentPref?.() || 'aqua'))?.[1] || 'Aqua Splash';
+  return [`Nền ${TH[window.themePref?.() || 'system'] || 'Theo máy'}`, acc, FONTS[fontPref()]?.label || 'Có chân', hasWall() ? 'Có hình nền' : 'Không hình nền'].join(' · ');
+}
+
 async function renderSettings() {
   const [usage, last] = await Promise.all([storageUsage(), lastSyncAt()]);
   const localBooks = S.books.filter((b) => S.local.has(b.id));
@@ -1965,6 +1978,9 @@ async function renderSettings() {
     <div class="page">
       <header class="top"><div class="top-left"><a class="icon-btn" href="#/" aria-label="Về thư viện">${icon('back')}</a><h1>Cài đặt</h1></div></header>
       <main class="main">
+        <details class="grp card" data-grp="ui"${S.grpOpen.has('ui') ? ' open' : ''}>
+          <summary><span class="grp-head"><strong>Giao diện &amp; trải nghiệm</strong><span class="muted sm">${esc(uiSummary())}</span></span>${icon('chevron', 20)}</summary>
+          <div class="grp-body">
         <section class="card form">
           ${themeSegHtml()}
           <p class="muted xs">Riêng từng máy. Kem dịu mắt khi đọc lâu; Xám xanh giảm chói khi đọc ban ngày; Theo máy chỉ đổi giữa Sáng và Tối. Trang PDF sách chữ đổi theo màu nền (Tối thì đảo màu); truyện tranh giữ nguyên màu.</p>
@@ -1987,6 +2003,11 @@ async function renderSettings() {
           ${hasWall() ? '<button type="button" class="btn ghost" data-action="wall-clear">Bỏ hình nền</button>' : ''}</div>
           <p class="muted xs">Chỉ hiện ở Thư viện, Ghi chép, Thống kê và Cài đặt; khi đọc sách vẫn dùng nền màu ở trên. Riêng từng máy.</p>
         </section>
+          </div>
+        </details>
+        <details class="grp card" data-grp="app"${S.grpOpen.has('app') ? ' open' : ''}>
+          <summary><span class="grp-head"><strong>Cài đặt</strong><span class="muted sm">Nghe sách · Thư mục Drive · Gemini · Tải offline · Bộ nhớ · Đồng bộ · Tài khoản</span></span>${icon('chevron', 20)}</summary>
+          <div class="grp-body">
         <section class="card form" aria-label="Nghe sách">
           <p><strong>Nghe sách</strong></p>
           <div class="seg tts-engine" role="radiogroup" aria-label="Giọng đọc">
@@ -2044,9 +2065,13 @@ async function renderSettings() {
           <p><strong>Tài khoản Google</strong></p>
           ${signed ? '<button type="button" class="btn ghost" data-action="signout">Đăng xuất</button>' : '<button type="button" class="btn" data-action="signin">Đăng nhập Google</button>'}
         </section>
+          </div>
+        </details>
         <p class="muted xs center">Đọc sách · phiên bản ${CONFIG.version}</p>
       </main>
     </div>`;
+  // Nhóm thu gọn mặc định; nhớ nhóm đang mở trong phiên (đổi hình nền… vẽ lại màn không bị gập lại).
+  app.querySelectorAll('details.grp').forEach((d) => d.addEventListener('toggle', () => { if (d.open) S.grpOpen.add(d.dataset.grp); else S.grpOpen.delete(d.dataset.grp); }));
   markThemeSeg(app);
   fillVoiceSelects();
   fillCloudSettings();
@@ -2413,14 +2438,14 @@ function closeReader() {
 // ---------------- Sự kiện ----------------
 async function onClick(e) {
   const ts = !S.reader && e.target.closest('[data-theme-set]');
-  if (ts) { window.setTheme?.(ts.dataset.themeSet); markThemeSeg(app); return; }
+  if (ts) { window.setTheme?.(ts.dataset.themeSet); markThemeSeg(app); refreshUiSummary(); return; }
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const a = el.dataset.action;
   const id = el.dataset.id;
   if (a === 'signin') return signIn();
-  if (a === 'accent-set') { window.setAccent?.(el.dataset.v); app.querySelectorAll('[data-action="accent-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); return; }
-  if (a === 'font-set') { setFont(el.dataset.v); app.querySelectorAll('[data-action="font-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); return; }
+  if (a === 'accent-set') { window.setAccent?.(el.dataset.v); app.querySelectorAll('[data-action="accent-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); refreshUiSummary(); return; }
+  if (a === 'font-set') { setFont(el.dataset.v); app.querySelectorAll('[data-action="font-set"]').forEach((b) => b.setAttribute('aria-checked', String(b === el))); refreshUiSummary(); return; }
   if (a === 'art-add') return addFromInput();
   if (a === 'paper-new') return openPaperEditor(null);
   if (a === 'paper-edit') return openPaperEditor(S.paper[id]);

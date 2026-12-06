@@ -110,3 +110,7 @@ Không cần build: đây là các file tĩnh, đăng bằng GitHub Pages.
 - Đang nghe sách: nút tai nghe gợn sóng. Thanh kéo vị trí trong trình đọc là một ống có mực theo tiến độ.
 - **Cài đặt → Màu chủ đạo**: Aqua Splash (mặc định, màu của năm 2027 theo Pantone), Xanh dương, Chàm, Than chì. Chỉ tô phần tiến độ; cảnh báo giữ màu riêng. Riêng từng máy.
 - **Cài đặt → Font chữ** (hoặc bảng Aa khi đọc EPUB): Có chân, Không chân, **Literata**, **Be Vietnam Pro**, **Bitter**. Đổi cả màn ngoài lẫn trang sách EPUB/MOBI/PRC; PDF giữ font trong file. 3 font sau đóng gói trong `fonts/` (SIL OFL 1.1), đủ dấu tiếng Việt, đọc được offline. Lần đầu lấy theo font đọc EPUB đã chọn trước đây. Riêng từng máy.
+
+## Cài đặt gom nhóm (v1.20.0)
+- Màn Cài đặt còn 2 nhóm lớn, mặc định thu gọn, bấm tiêu đề để mở: **Giao diện & trải nghiệm** (nền, màu chủ đạo, font chữ, hình nền) và **Cài đặt** (nghe sách, thư mục Drive, Gemini, tải offline, bộ nhớ, đồng bộ, tài khoản).
+- Dòng dưới tiêu đề nhóm Giao diện tóm tắt lựa chọn hiện tại. Trong lúc dùng app, nhóm đang mở được giữ nguyên khi màn vẽ lại; mở app lần sau thì thu gọn lại.

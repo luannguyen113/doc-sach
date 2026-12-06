@@ -18,6 +18,8 @@ srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 FAKE_SPEECH = open(os.path.join(TESTS, 'fake_speech.js'), encoding='utf-8').read()
 FAKE_DRIVE = open(os.path.join(TESTS, 'fake_drive.js'), encoding='utf-8').read()
+# Cài đặt gom nhóm thu gọn (v1.20.0): trong kiểm thử luôn mở sẵn các nhóm để bấm được nút bên trong.
+OPEN_GROUPS = "new MutationObserver(() => document.querySelectorAll('details.grp:not([data-t])').forEach((d) => { d.open = true; d.dataset.t = 1; })).observe(document, { childList: true, subtree: true });"
 FAKE_AUTH = "export async function getToken() { return 'test-token'; }\n"
 fails = []
 errs = []
@@ -356,6 +358,33 @@ def test_ui_v119(ctx):
     pr.close()
 
 
+def test_groups(b):
+    """v1.20.0: Cài đặt gom 2 nhóm lớn, mặc định thu gọn, bấm mới mở, nhớ nhóm đang mở khi màn vẽ lại."""
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx.add_init_script(FAKE_SPEECH)
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'groups: {e}'))
+    pg.goto(f'{BASE}/index.html#/settings'); pg.wait_for_timeout(1500)
+    st = pg.evaluate("[...document.querySelectorAll('details.grp')].map(d => d.dataset.grp + ':' + d.open)")
+    check('Cài đặt: 2 nhóm, mặc định thu gọn', st == ['ui:false', 'app:false'], str(st))
+    summ = pg.inner_text('details.grp[data-grp="ui"] summary')
+    check('Cài đặt: nhóm Giao diện tóm tắt nền, màu, font, hình nền', 'Nền' in summ and 'Aqua Splash' in summ and 'hình nền' in summ, summ)
+    h0 = pg.evaluate("document.documentElement.scrollHeight")
+    check('Cài đặt: thu gọn thì vừa một màn', h0 <= 900, str(h0))
+    pg.click('details.grp[data-grp="ui"] summary')
+    check('Cài đặt: bấm thì mở nhóm', pg.evaluate("document.querySelector('details.grp[data-grp=ui]').open") and pg.is_visible('[data-action="accent-set"][data-v="indigo"]'))
+    pg.click('[data-action="accent-set"][data-v="indigo"]')
+    check('Cài đặt: đổi màu thì dòng tóm tắt cập nhật', 'Chàm' in pg.inner_text('details.grp[data-grp="ui"] summary'))
+    pg.set_input_files('[data-wall-file]', os.path.join(TESTS, 'samples', 'wall.jpg')); pg.wait_for_timeout(800)
+    check('Cài đặt: màn vẽ lại vẫn giữ nhóm đang mở', pg.evaluate("document.querySelector('details.grp[data-grp=ui]').open") and not pg.evaluate("document.querySelector('details.grp[data-grp=app]').open"))
+    pg.screenshot(path='/tmp/v120_settings_open.png', full_page=True)
+    pg.click('[data-action="wall-clear"]'); pg.wait_for_timeout(300)
+    pg.evaluate("window.setAccent('aqua')")
+    pg.goto(f'{BASE}/index.html#/'); pg.goto(f'{BASE}/index.html#/settings'); pg.wait_for_timeout(800)
+    pg.screenshot(path='/tmp/v120_settings.png', full_page=True)
+    ctx.close()
+
+
 # ---------- Giọng Google (yêu cầu tới texttospeech.googleapis.com được trả lời giả) ----------
 SILENCE_B64 = __import__('base64').b64encode(open(os.path.join(TESTS, 'samples', 'silence.mp3'), 'rb').read()).decode()
 TTS = {'requests': [], 'fail': None}
@@ -389,6 +418,7 @@ def ssml_texts():
 def test_cloud(b):
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
     ctx.add_init_script(FAKE_SPEECH)
+    ctx.add_init_script(OPEN_GROUPS)
     ctx.route('https://texttospeech.googleapis.com/**', tts_route)
     pg = open_reader(ctx, 'pdf', '&cloud=1')
     pg.evaluate("document.querySelector('.rd-tts-btn').click()")
@@ -509,6 +539,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
     ctx.add_init_script(FAKE_SPEECH)
+    ctx.add_init_script(OPEN_GROUPS)
     test_pdf(ctx)
     test_epub(ctx)
     test_settings(ctx)
@@ -516,6 +547,7 @@ with sync_playwright() as p:
     test_library(ctx)
     test_ui_v119(ctx)
     ctx.close()
+    test_groups(b)
     test_sync(b)
     test_cloud(b)
     b.close()

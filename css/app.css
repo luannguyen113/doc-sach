@@ -565,3 +565,15 @@ html.has-wall body:has(.rd) { background: var(--bg); }
 .font-opt[aria-checked="true"] { border: 2px solid var(--accent); padding: 9px 13px; }
 .font-name { font-weight: 700; }
 .font-sample { color: var(--muted); }
+
+/* v1.20.0 — Cài đặt gom 2 nhóm lớn, mặc định thu gọn */
+details.grp { padding: 0; overflow: hidden; }
+details.grp > summary { list-style: none; display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 14px 16px; cursor: pointer; }
+details.grp > summary::-webkit-details-marker { display: none; }
+details.grp > summary svg { flex-shrink: 0; transition: transform .2s; }
+details.grp[open] > summary svg { transform: rotate(180deg); }
+.grp-head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.grp-head strong { font-size: 17px; }
+.grp-body { display: flex; flex-direction: column; gap: 10px; padding: 0 10px 10px; }
+.grp-body > .card { border-color: transparent; background: color-mix(in srgb, var(--bg) 55%, var(--surface)); }
+@media (prefers-reduced-motion: reduce) { details.grp > summary svg { transition: none; } }
