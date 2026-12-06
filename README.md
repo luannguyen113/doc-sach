@@ -119,3 +119,8 @@ Không cần build: đây là các file tĩnh, đăng bằng GitHub Pages.
 - Mặc định **Kệ sách**: mỗi thể loại một kệ bìa to, vuốt ngang. Dưới bìa có vạch mực tiến độ, tên và một dòng trạng thái (%, Xong · điểm, Chưa đọc, Sách giấy). Bộ nhiều tập hiện bìa xếp chồng, ghi “% cả bộ · x/y tập”; chạm để mở tập đang đọc / tập kế tiếp.
 - Thanh nổi ở đầu (dính khi cuộn): nút đổi **Kệ sách / Danh sách** (nhớ riêng từng máy) và các nút **Tất cả · <thể loại> <số>** để nhảy nhanh tới đúng kệ.
 - **Xem hết** ở mỗi kệ: chuyển sang Danh sách (dạng thẻ như trước, có nút tải, mở rộng bộ, đánh giá) và cuộn tới thể loại đó.
+
+## Sắp xếp kệ (v1.22.0)
+- Nút **⇅** trên thanh nổi của Thư viện mở bảng **Sắp xếp kệ** với 3 chế độ: **Tự sắp xếp** (kéo tay nắm hoặc bấm ↑↓), **Đọc gần đây** (kệ có sách mới đọc lên đầu), **Theo tên** (A → Z, mặc định).
+- Thứ tự dùng chung cho Kệ sách, Danh sách, thanh thể loại và đồng bộ giữa các máy (prefs `shelfOrder`).
+- Tự sắp xếp: thể loại mới trên Drive (kể cả thư mục vừa đổi tên) tự nằm cuối, app báo một lần “Có kệ mới: …”.

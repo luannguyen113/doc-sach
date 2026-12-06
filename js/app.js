@@ -35,6 +35,7 @@ const app = document.getElementById('app');
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
 
 const S = {
+  shelfOrder: { mode: 'name', order: [] }, // v1.22.0: thứ tự kệ (đồng bộ giữa các máy qua prefs)
   grpOpen: new Set(), // v1.20.0: nhóm đang mở ở màn Cài đặt (chỉ trong phiên)
   books: [],
   scannedAt: 0,
@@ -99,6 +100,7 @@ async function boot() {
     const rf = (await getPref('reflow'))?.font;
     setFont(FONTS[rf] ? rf : 'serif');
   }
+  S.shelfOrder = normShelfOrder(await getPref('shelfOrder'));
   const gk = await getPref('geminiKey');
   if (gk != null && !S.settings.geminiKey) S.settings.geminiKey = gk;
   if (settings) S.settings = { ...S.settings, ...settings };
@@ -183,6 +185,7 @@ async function reloadFromDb() {
   S.bookmarks = await loadBookmarks();
   S.reader?.refreshHighlights();
   S.reader?.refreshBookmarks?.();
+  S.shelfOrder = normShelfOrder(await getPref('shelfOrder'));
   const gk = await getPref('geminiKey');
   if (gk != null) S.settings.geminiKey = gk;
   runPolicy();
@@ -593,10 +596,9 @@ function renderLibrary() {
   }
   const pts = (p) => p.lastReadAt || p.updatedAt || 0;
   const recency = (items, g) => (g?.paper ? pts(g.paper) : g?.papers ? Math.max(...g.papers.map(pts)) : Math.max(0, ...items.map((i) => S.progress[i.id]?.updatedAt || 0)));
-  const genreList = [...genres.entries()]
-    .sort((a, b) => (a[0] === 'Khác') - (b[0] === 'Khác') || a[0].localeCompare(b[0], 'vi'))
+  const genreList = sortShelves([...genres.entries()]
     .map(([genre, groups]) => [genre, [...groups.values()]
-      .sort((a, b) => recency(b.items, b) - recency(a.items, a) || groupName(a).localeCompare(groupName(b), 'vi'))]);
+      .sort((a, b) => recency(b.items, b) - recency(a.items, a) || groupName(a).localeCompare(groupName(b), 'vi'))]), (gs) => Math.max(0, ...gs.map((g) => recency(g.items, g))));
   // v1.21.0: Kệ sách (mặc định) hoặc Danh sách như trước; thanh thể loại ở đầu để nhảy nhanh tới đúng kệ.
   const view = libView();
   const genreHtml = genreList.map(([genre, groups], gi) => (view === 'shelf'
@@ -605,7 +607,8 @@ function renderLibrary() {
   const total = genreList.reduce((a, [, gs]) => a + gs.length, 0);
   const libBar = genreList.length ? `<div class="lib-bar">
       <div class="seg-tabs lib-view" role="tablist" aria-label="Kiểu xem">${[['shelf', 'Kệ sách'], ['list', 'Danh sách']].map(([v, l]) => `<button type="button" role="tab" data-action="lib-view" data-v="${v}" aria-selected="${view === v}" class="${view === v ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <nav class="gchips" aria-label="Thể loại"><button type="button" data-action="lib-jump" data-g="top">Tất cả <span>${total}</span></button>${genreList.map(([genre, gs], gi) => `<button type="button" data-action="lib-jump" data-g="${gi}">${esc(genre)} <span>${gs.length}</span></button>`).join('')}</nav>
+      <button type="button" class="icon-btn sort-btn" data-action="shelf-sort" aria-label="Sắp xếp kệ" title="Sắp xếp kệ">${icon('sort', 20)}</button>
+      <nav class="gchips" aria-label="Thể loại"><button type="button" data-action="lib-jump" data-g="top">Tất cả <span>${total}</span></button>${genreList.map(([genre, gs], gi) => `<button type="button" data-action="lib-jump" data-g="${gi}" data-name="${esc(genre)}">${esc(genre)} <span>${gs.length}</span></button>`).join('')}</nav>
     </div>` : '';
 
   const empty = !S.books.length && !activePaper(S.paper).length && !S.scanning && !S.libError && !S.needAuth
@@ -721,6 +724,108 @@ function paperRow(b, inSeries) {
     </a>
     ${inSeries ? '' : `<span class="badges">${rateBadge('paper', b.id, paperTarget(b).key, b.status === 'done')}<span class="pill">Sách giấy</span></span>`}
   </div>`;
+}
+
+// ---------- Thứ tự kệ (v1.22.0) ----------
+// 3 chế độ: Tự sắp xếp (theo danh sách tên thể loại anh xếp), Đọc gần đây (kệ có sách mới đọc lên đầu), Theo tên (như trước).
+// Tự sắp xếp: thể loại chưa có trong danh sách (mới, hoặc thư mục vừa đổi tên) nằm cuối, theo tên; app báo một lần.
+const SHELF_MODES = [['manual', 'Tự sắp xếp', 'Kéo hoặc bấm ↑↓ để xếp thứ tự'], ['recent', 'Đọc gần đây', 'Kệ có sách mới đọc tự lên đầu'], ['name', 'Theo tên', 'A → Z như trước']];
+function normShelfOrder(v) {
+  const mode = SHELF_MODES.some(([m]) => m === v?.mode) ? v.mode : 'name';
+  return { mode, order: Array.isArray(v?.order) ? v.order.filter((x) => typeof x === 'string') : [] };
+}
+const byName = (a, b) => (a === 'Khác') - (b === 'Khác') || a.localeCompare(b, 'vi');
+function sortShelves(list, recencyOf) {
+  const { mode, order } = S.shelfOrder;
+  if (mode === 'recent') return list.sort((a, b) => recencyOf(b[1]) - recencyOf(a[1]) || byName(a[0], b[0]));
+  if (mode !== 'manual') return list.sort((a, b) => byName(a[0], b[0]));
+  const pos = new Map(order.map((g, i) => [g, i]));
+  const fresh = list.map(([g]) => g).filter((g) => !pos.has(g)).sort(byName);
+  if (fresh.length && order.length && !S.scanning) {
+    S.shelfOrder = { mode, order: [...order, ...fresh] };
+    setPref('shelfOrder', S.shelfOrder).catch(() => {});
+    setTimeout(() => toast(`Có kệ mới: ${fresh.join(', ')} – đang nằm cuối. Bấm ⇅ để xếp lại.`), 400);
+  }
+  const rank = (g) => (pos.has(g) ? pos.get(g) : order.length + fresh.indexOf(g));
+  return list.sort((a, b) => rank(a[0]) - rank(b[0]));
+}
+
+function openShelfSort() {
+  const names = [...new Set([...S.books.map((b) => b.genre), ...activePaper(S.paper).map((p) => p.genre)].filter(Boolean))];
+  // Thứ tự đang hiện trên màn (dù đang ở chế độ nào) làm điểm xuất phát khi chuyển sang Tự sắp xếp.
+  const shown = [...app.querySelectorAll('.gchips [data-g]:not([data-g="top"])')].map((b) => b.dataset.name).filter((n) => names.includes(n));
+  let mode = S.shelfOrder.mode;
+  let list = [...shown, ...names.filter((n) => !shown.includes(n)).sort(byName)];
+  const dlg = document.createElement('dialog');
+  dlg.className = 'sheet shelf-sort';
+  dlg.setAttribute('aria-label', 'Sắp xếp kệ');
+  const draw = () => {
+    dlg.querySelector('.ss-modes').innerHTML = SHELF_MODES.map(([m, l, d]) => `<button type="button" role="radio" class="opt ss-mode" data-m="${m}" aria-checked="${mode === m}"><strong>${l}</strong><span class="muted xs">${d}</span></button>`).join('');
+    const ul = dlg.querySelector('.ss-list');
+    ul.hidden = mode !== 'manual';
+    ul.innerHTML = list.map((g, i) => `<li data-i="${i}"><span class="ss-grip" aria-hidden="true">${icon('grip', 20)}</span><span class="ss-name">${esc(g)}</span>
+      <button type="button" class="icon-btn sm" data-mv="-1" data-i="${i}" aria-label="Đưa ${esc(g)} lên"${i === 0 ? ' disabled' : ''}>${icon('up', 18)}</button>
+      <button type="button" class="icon-btn sm" data-mv="1" data-i="${i}" aria-label="Đưa ${esc(g)} xuống"${i === list.length - 1 ? ' disabled' : ''}>${icon('down', 18)}</button></li>`).join('');
+  };
+  dlg.innerHTML = `<form class="sheet-body" method="dialog">
+      <h2 class="sheet-title">Sắp xếp kệ</h2>
+      <div class="opt-list ss-modes" role="radiogroup" aria-label="Cách xếp kệ"></div>
+      <ul class="ss-list" aria-label="Thứ tự kệ"></ul>
+      <p class="muted xs">Thứ tự dùng chung cho Kệ sách, Danh sách và thanh thể loại, đồng bộ giữa các máy. Thư mục đổi tên trên Drive được coi là kệ mới, nằm cuối.</p>
+      <div class="sheet-actions"><button type="button" class="btn ghost" data-close>Huỷ</button><button type="button" class="btn primary" data-save>Lưu</button></div>
+    </form>`;
+  draw();
+  dlg.addEventListener('click', async (e) => {
+    const m = e.target.closest('.ss-mode');
+    if (m) { mode = m.dataset.m; draw(); return; }
+    const mv = e.target.closest('[data-mv]');
+    if (mv) {
+      const i = Number(mv.dataset.i); const j = i + Number(mv.dataset.mv);
+      if (j < 0 || j >= list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+      draw();
+      dlg.querySelector(`[data-mv="${mv.dataset.mv}"][data-i="${j}"]`)?.focus();
+      return;
+    }
+    if (e.target.closest('[data-close]')) { dlg.close(); return; }
+    if (e.target.closest('[data-save]')) {
+      S.shelfOrder = { mode, order: mode === 'manual' ? list : S.shelfOrder.order };
+      await setPref('shelfOrder', S.shelfOrder);
+      dlg.close();
+      renderLibrary();
+      toast('Đã lưu thứ tự kệ');
+    }
+  });
+  // Kéo thả bằng tay nắm (bổ sung cho nút ↑↓, không phải cách duy nhất).
+  let drag = null;
+  dlg.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.ss-grip');
+    if (!grip) return;
+    const li = grip.closest('li');
+    drag = { from: Number(li.dataset.i), li };
+    li.classList.add('dragging');
+    grip.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+  dlg.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const items = [...dlg.querySelectorAll('.ss-list li')];
+    const over = items.find((x) => { const r = x.getBoundingClientRect(); return e.clientY >= r.top && e.clientY <= r.bottom; });
+    if (!over || over === drag.li) return;
+    const to = Number(over.dataset.i);
+    const [g] = list.splice(drag.from, 1);
+    list.splice(to, 0, g);
+    draw();
+    drag.from = to;
+    drag.li = dlg.querySelector(`.ss-list li[data-i="${to}"]`);
+    drag.li.classList.add('dragging');
+  });
+  const end = () => { if (drag) { drag.li?.classList.remove('dragging'); drag = null; } };
+  dlg.addEventListener('pointerup', end);
+  dlg.addEventListener('pointercancel', end);
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 // ---------- Kệ sách (v1.21.0) ----------
@@ -2489,6 +2594,7 @@ async function onClick(e) {
   const a = el.dataset.action;
   const id = el.dataset.id;
   if (a === 'signin') return signIn();
+  if (a === 'shelf-sort') return openShelfSort();
   if (a === 'lib-view') { try { localStorage.setItem('libView', el.dataset.v); } catch { /* bỏ qua */ } return renderLibrary(); }
   if (a === 'lib-jump') {
     if (el.dataset.g === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }

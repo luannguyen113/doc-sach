@@ -309,6 +309,28 @@ def test_library(ctx):
     check('Thư viện: Xem hết thì mở Danh sách', pg.evaluate("localStorage.getItem('libView')") == 'list' and pg.is_visible('#g-1'))
     pg.evaluate("localStorage.removeItem('libView')")
     pg.close()
+    # v1.22.0: Sắp xếp kệ
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'shelfsort: {e}'))
+    pg.goto(f'{BASE}/index.html#/'); pg.wait_for_timeout(1500)
+    chips = lambda: pg.evaluate("[...document.querySelectorAll('.gchips [data-name]')].map(b => b.dataset.name)")
+    check('Sắp xếp kệ: mặc định theo tên', chips() == ['Truyện tranh', 'Văn học'], str(chips()))
+    pg.click('[data-action="shelf-sort"]'); pg.wait_for_timeout(200)
+    check('Sắp xếp kệ: bảng có 3 chế độ, danh sách ẩn khi chưa chọn Tự sắp xếp', pg.evaluate("document.querySelectorAll('.ss-mode').length") == 3 and not pg.is_visible('.ss-list'))
+    pg.click('.ss-mode[data-m="manual"]')
+    pg.click('.ss-list [data-mv="-1"][data-i="1"]')
+    pg.screenshot(path='/tmp/v122_sort.png')
+    pg.click('[data-save]'); pg.wait_for_timeout(400)
+    check('Sắp xếp kệ: đưa Văn học lên đầu (nút ↑)', chips() == ['Văn học', 'Truyện tranh'] and pg.evaluate("document.querySelector('.shelf-sec h2').textContent").startswith('Văn học'), str(chips()))
+    saved = pg.evaluate("import('/js/sync.js').then(m => m.getPref('shelfOrder'))")
+    check('Sắp xếp kệ: lưu vào dữ liệu đồng bộ', saved == {'mode': 'manual', 'order': ['Văn học', 'Truyện tranh']}, str(saved))
+    pg.evaluate("""import('/js/db.js').then(async ({ db }) => { const lib = await db.get('kv', 'library'); lib.books.push({ id: 'b9', name: 'Su Viet.pdf', genre: 'Lịch sử', size: 1000000 }); await db.set('kv', 'library', lib); })""")
+    pg.reload(); pg.wait_for_timeout(1500)
+    toast_txt = pg.evaluate("document.querySelector('.toast')?.textContent || ''")
+    check('Sắp xếp kệ: kệ mới nằm cuối và có báo', chips() == ['Văn học', 'Truyện tranh', 'Lịch sử'] and 'Lịch sử' in toast_txt, str(chips()) + ' ' + toast_txt)
+    pg.click('[data-action="shelf-sort"]'); pg.click('.ss-mode[data-m="name"]'); pg.click('[data-save]'); pg.wait_for_timeout(300)
+    check('Sắp xếp kệ: quay lại theo tên', chips() == ['Lịch sử', 'Truyện tranh', 'Văn học'], str(chips()))
+    pg.close()
 
 def test_ui_v119(ctx):
     """v1.19.0: màu chủ đạo, font chữ chung, ly tiến độ (bộ truyện tính cả bộ), ống streak, 7 ống ở Thống kê, tai nghe gợn sóng."""
