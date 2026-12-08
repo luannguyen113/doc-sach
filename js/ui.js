@@ -98,7 +98,7 @@ export function toast(text, action) {
 
 // Tách tên bộ & số tập: "Ninku2nd-V6.pdf" -> { series: "Ninku2nd", vol: 6 }
 export function parseName(name) {
-  const base = name.replace(/\.(pdf|epub|mobi|prc|azw3?)$/i, '').trim();
+  const base = name.replace(/\.(pdf|epub|mobi|prc|azw3?|cbz)$/i, '').trim();
   const m = base.match(/^(.*?)[\s._-]*(?:v|vol|volume|tập|tap|t)\.?\s*0*(\d{1,4})$/i);
   if (m && m[1].trim()) return { series: m[1].trim(), vol: Number(m[2]), title: base };
   return { series: null, vol: null, title: base };

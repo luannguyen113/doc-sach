@@ -210,6 +210,7 @@ export class Reader {
         }
       }
     };
+    this.root.dataset.fmt = 'cbz'; // trang là ảnh: nền tối không đảo màu (xem app.css)
     this.pdf = await CbzDocument.open({ length: src.length, read });
     await this.ready();
   }

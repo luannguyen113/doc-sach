@@ -388,7 +388,9 @@ dialog.sheet { overflow-x: hidden; }
 
 /* PDF sách chữ khi nền tối: đảo màu trang (nền đen, chữ sáng). Truyện tranh giữ nguyên màu. */
 :root[data-theme="dark"] .rd[data-kind="text"] .rd-pg { background: #111; }
-:root[data-theme="dark"] .rd[data-kind="text"] .rd-pg canvas { filter: invert(.92) hue-rotate(180deg); }
+:root[data-theme="dark"] .rd[data-kind="text"]:not([data-fmt="cbz"]) .rd-pg canvas { filter: invert(.92) hue-rotate(180deg); }
+/* CBZ là ảnh chụp trang (bìa, hình minh hoạ có màu): giữ nguyên màu, chỉ dịu bớt độ sáng để đỡ chói khi đọc đêm. */
+:root[data-theme="dark"] .rd[data-fmt="cbz"] .rd-pg canvas { filter: brightness(.82); }
 :root[data-theme="dark"] .rd[data-kind="text"] .rd-hls i { mix-blend-mode: normal; background: rgb(250 204 21 / .32); }
 /* Nền Kem / Xám xanh: trang PDF sách chữ nhuộm theo màu giấy (nhân màu: nền trắng → màu giấy, chữ đen giữ đen). */
 :root:is([data-theme="sepia"], [data-theme="mist"]) .rd[data-kind="text"] .rd-pg { background: var(--paper); isolation: isolate; }

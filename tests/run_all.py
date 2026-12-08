@@ -175,10 +175,20 @@ def test_cbz(ctx):
     pg.wait_for_timeout(600)
     c = pg.evaluate(color)
     check('CBZ: xếp trang theo số tự nhiên (trang 10 là p10, không phải p2)', min(c) > 230, str(c))
+    pg.evaluate("document.documentElement.dataset.theme = 'dark'")
+    f = pg.evaluate("getComputedStyle(document.querySelector('.rd-pg canvas')).filter")
+    check('CBZ: nền tối giữ nguyên màu ảnh, chỉ giảm sáng (không đảo màu)', 'invert' not in f and 'brightness' in f, f)
+    pg.evaluate("delete document.documentElement.dataset.theme")
     check('CBZ: trang ảnh không có lớp chữ (như PDF scan)', pg.evaluate("document.querySelector('.rd-pg').dataset.notext === '1' && !document.querySelector('.textLayer')"))
     pg.close()
     pg = open_reader(ctx, 'cbz', '&kind=manga')
     check('CBZ: mở được ở chế độ truyện tranh', pg.evaluate('R.total') == 12 and pg.evaluate("Boolean(document.querySelector('.rd-pg canvas'))"))
+    pg.close()
+
+    pg = ctx.new_page()
+    pg.goto(f'{BASE}/index.html')
+    t = pg.evaluate("import('/js/ui.js').then((m) => [m.parseName('HBR Chien Luoc.cbz').title, m.parseName('Ninku-V3.CBZ').series])")
+    check('CBZ: tên hiển thị bỏ đuôi .cbz', t == ['HBR Chien Luoc', 'Ninku'], str(t))
     pg.close()
 
 
