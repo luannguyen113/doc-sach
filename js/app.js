@@ -1409,7 +1409,7 @@ function bookRow(b, inSeries) {
     <a class="row-link" href="#/read/${encodeURIComponent(b.id)}">
       ${cover(b, 'cover sm')}
       <span class="row-text"><span class="t">${esc(inSeries ? `Tập ${b.vol}` : b.title)}</span>
-      <span class="muted sm tnum">${esc(progressText(b))} · ${fmtMB(b.size)}${isReflow(b) ? ` · ${fmtOf(b).toUpperCase()}` : ''}</span>
+      <span class="muted sm tnum">${esc(progressText(b))} · ${fmtMB(b.size)}${fmtOf(b) !== 'pdf' ? ` · ${fmtOf(b).toUpperCase()}` : ''}</span>
       ${p && !p.finished ? bar(pct) : ''}</span>
     </a>
     <span class="badges">${inSeries ? '' : rateBadge('pdf', b.id, pdfTarget(b).key, Boolean(p?.finished))}${dlBadge(b, false)}</span>
@@ -2396,7 +2396,7 @@ async function openBook(id) {
   const file = await localFile(id);
   let src;
   if (file) {
-    src = { length: file.size, read: (s, e) => file.slice(s, e).arrayBuffer(), chunk: CONFIG.localChunk };
+    src = { length: file.size, read: (s, e) => file.slice(s, e).arrayBuffer(), chunk: CONFIG.localChunk, format: fmtOf(b) };
   } else if (netType() === 'offline') {
     reader.showMsg('Sách này chưa tải về máy và đang offline.', 'Về thư viện', () => { location.hash = '#/'; });
     return;
@@ -2409,6 +2409,7 @@ async function openBook(id) {
     src = {
       length: b.size,
       chunk: CONFIG.remoteChunk,
+      format: fmtOf(b),
       read: async (s, e) => {
         if (!localF && S.local.has(id)) localF = await localFile(id);
         return localF ? localF.slice(s, e).arrayBuffer() : readRange(b.id, s, e);
@@ -2428,6 +2429,7 @@ async function openBook(id) {
     if (S.reader !== reader) return;
     if (e instanceof AuthError) reader.showMsg('Phiên Google đã hết hạn.', 'Kết nối lại', async () => { await signIn(); closeReader(); openBook(id); });
     else if (e?.name === 'PasswordException') reader.showMsg('File PDF này có mật khẩu, app chưa hỗ trợ.', 'Về thư viện', () => { location.hash = '#/'; });
+    else if (e?.name === 'CbzError') reader.showMsg(`${e.message}.`, 'Về thư viện', () => { location.hash = '#/'; });
     else reader.showMsg('Không mở được sách. Kiểm tra mạng rồi thử lại.', 'Thử lại', () => { closeReader(); openBook(id); });
   }
 }

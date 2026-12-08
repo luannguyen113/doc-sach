@@ -175,6 +175,7 @@ export class Reader {
   // src: { length, read(begin, end) -> Promise<ArrayBuffer>, chunk }
   async open(src) {
     this.showMsg('Đang mở sách…');
+    if (src.format === 'cbz') return this.openCbz(src);
     const initLen = Math.min(src.length, 128 * 1024);
     const init = new Uint8Array(await src.read(0, initLen));
     if (this.closed) return;
@@ -195,6 +196,25 @@ export class Reader {
       isEvalSupported: false,
     });
     this.pdf = await this.task.promise;
+    await this.ready();
+  }
+
+  // CBZ: ảnh từng trang trong file ZIP, dùng chung toàn bộ trình đọc với PDF (xem cbz.js).
+  async openCbz(src) {
+    const { CbzDocument } = await import('./cbz.js');
+    const read = async (s, e) => {
+      for (let i = 0; ; i++) {
+        try { return await src.read(s, e); } catch (err) {
+          if (i >= 2 || err?.name === 'AuthError') throw err;
+          await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+        }
+      }
+    };
+    this.pdf = await CbzDocument.open({ length: src.length, read });
+    await this.ready();
+  }
+
+  async ready() {
     if (this.closed) { this.pdf.destroy(); return; }
     this.total = this.pdf.numPages;
     this.page = Math.min(Math.max(1, this.page), this.total);
@@ -1061,7 +1081,7 @@ export class Reader {
     this.ro?.disconnect();
     this.cache.forEach((p) => p.then(freeCanvas).catch(() => {}));
     this.cache.clear();
-    try { this.task?.destroy(); } catch { /* bỏ qua */ }
+    try { if (this.task) this.task.destroy(); else this.pdf?.destroy(); } catch { /* bỏ qua */ }
     this.host.innerHTML = '';
   }
 }

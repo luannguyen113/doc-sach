@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Trang kiểm thử: mở trình đọc PDF (?k=pdf) hoặc EPUB (?k=epub) với file mẫu, không cần đăng nhập Google. -->
+<!-- Trang kiểm thử: mở trình đọc PDF (?k=pdf), CBZ (?k=cbz) hoặc EPUB (?k=epub) với file mẫu, không cần đăng nhập Google. -->
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <script src="/js/theme.js"></script><link rel="stylesheet" href="/css/app.css"></head><body><div id="app"><div class="reader-host"></div></div>
 <script type="module">
@@ -31,6 +31,15 @@ if (kind === 'pdf') {
   const r = new Reader(host, { ...common, kind: 'text', dir: 'ltr', layout: 'single', coverAlone: true, startPage: 1 });
   window.R = r;
   await r.open({ length: buf.byteLength, read: async (s, e) => buf.slice(s, e), chunk: 65536 });
+} else if (kind === 'cbz') {
+  // ?k=cbz: đếm số byte đã đọc để chắc chỉ lấy đúng ảnh trang đang xem.
+  const { Reader } = await import('/js/reader.js');
+  const buf = await (await fetch('/tests/samples/book.cbz')).arrayBuffer();
+  window.bytesRead = 0;
+  window.fileSize = buf.byteLength;
+  const r = new Reader(host, { ...common, kind: new URLSearchParams(location.search).get('kind') || 'text', dir: 'ltr', layout: 'single', coverAlone: true, startPage: 1 });
+  window.R = r;
+  await r.open({ length: buf.byteLength, read: async (s, e) => { bytesRead += e - s; return buf.slice(s, e); }, chunk: 65536, format: 'cbz' });
 } else {
   const { EbookReader } = await import('/js/ebook.js');
   const f = new URLSearchParams(location.search).get('f') || 'book.epub';

@@ -160,6 +160,28 @@ def test_pdf(ctx):
     pg.close()
 
 
+def test_cbz(ctx):
+    pg = open_reader(ctx, 'cbz')
+    color = "(() => { const c = document.querySelector('.rd-pg canvas'); const x = c.getContext('2d').getImageData(Math.floor(c.width/2), Math.floor(c.height/2), 1, 1).data; return [x[0], x[1], x[2]]; })()"
+    check('CBZ: mở được, đếm đúng 12 trang ảnh (bỏ thư mục, ComicInfo.xml, rác __MACOSX)', pg.evaluate('R.total') == 12, f"total={pg.evaluate('R.total')}")
+    c = pg.evaluate(color)
+    check('CBZ: trang 1 (ảnh lưu thẳng) vẽ đúng ảnh', c[0] > 200 and c[1] < 60 and c[2] < 60, str(c))
+    check('CBZ: chỉ đọc phần cần, không tải trọn file', pg.evaluate('bytesRead') < pg.evaluate('fileSize') * 0.6, f"{pg.evaluate('bytesRead')}/{pg.evaluate('fileSize')}")
+    pg.evaluate('R.goTo(2)')
+    pg.wait_for_timeout(600)
+    c = pg.evaluate(color)
+    check('CBZ: trang 2 (ảnh PNG nén deflate) vẽ đúng ảnh', c[1] > 100 and c[0] < 60 and c[2] < 60, str(c))
+    pg.evaluate('R.goTo(10)')
+    pg.wait_for_timeout(600)
+    c = pg.evaluate(color)
+    check('CBZ: xếp trang theo số tự nhiên (trang 10 là p10, không phải p2)', min(c) > 230, str(c))
+    check('CBZ: trang ảnh không có lớp chữ (như PDF scan)', pg.evaluate("document.querySelector('.rd-pg').dataset.notext === '1' && !document.querySelector('.textLayer')"))
+    pg.close()
+    pg = open_reader(ctx, 'cbz', '&kind=manga')
+    check('CBZ: mở được ở chế độ truyện tranh', pg.evaluate('R.total') == 12 and pg.evaluate("Boolean(document.querySelector('.rd-pg canvas'))"))
+    pg.close()
+
+
 def test_epub(ctx):
     pe = open_reader(ctx, 'epub')
     pe.evaluate("window.__dur = 60")
@@ -663,6 +685,7 @@ with sync_playwright() as p:
     ctx.add_init_script(FAKE_SPEECH)
     ctx.add_init_script(OPEN_GROUPS)
     test_pdf(ctx)
+    test_cbz(ctx)
     test_epub(ctx)
     test_resume(ctx)
     test_settings(ctx)

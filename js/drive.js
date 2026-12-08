@@ -39,7 +39,7 @@ async function list(query, fields, space = 'drive') {
   return out;
 }
 
-const BOOK_EXT = ['pdf', 'epub', 'mobi', 'prc', 'azw3', 'azw'];
+const BOOK_EXT = ['pdf', 'epub', 'mobi', 'prc', 'azw3', 'azw', 'cbz'];
 // Định dạng của file sách theo đuôi tên (ưu tiên) hoặc kiểu MIME; không phải sách thì trả về null.
 export function bookFormat(x) {
   const ext = (x.fileExtension || (x.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
@@ -47,6 +47,7 @@ export function bookFormat(x) {
   if (x.mimeType === 'application/pdf') return 'pdf';
   if (x.mimeType === 'application/epub+zip') return 'epub';
   if (x.mimeType === 'application/x-mobipocket-ebook') return 'mobi';
+  if (x.mimeType === 'application/x-cbz' || x.mimeType === 'application/vnd.comicbook+zip') return 'cbz';
   return null;
 }
 
