@@ -1945,6 +1945,9 @@ function openQuoteBatch(bookId, files) {
     } else if (it.state === 'err') {
       body = `<p class="form-err" role="alert">${esc(it.err)}</p>
         <div class="pb-actions"><button type="button" class="btn" data-q="retry">Thử lại</button><button type="button" class="btn ghost" data-q="manual">Tự gõ đoạn này</button></div>`;
+    } else if (it.state === 'manual' || !it.res) {
+      // Tự gõ: không có kết quả đọc ảnh (it.res rỗng) nên không được chạm vào it.res ở nhánh dưới.
+      body = `<label for="q-text">Đoạn tâm đắc</label><textarea id="q-text" rows="5" placeholder="Gõ hoặc dán đoạn chữ"></textarea>`;
     } else {
       const marked = mode === 'marked';
       const text = marked ? it.res.markedText : fromRange();
@@ -1961,9 +1964,6 @@ function openQuoteBatch(bookId, files) {
         <textarea id="q-text" rows="4" placeholder="Chưa chọn câu nào">${esc(text || '')}</textarea>`;
     }
     const ready = it.state === 'ok' || it.state === 'manual';
-    if (it.state === 'manual') {
-      body = `<label for="q-text">Đoạn tâm đắc</label><textarea id="q-text" rows="5" placeholder="Gõ hoặc dán đoạn chữ"></textarea>`;
-    }
     dlg.innerHTML = `
       <form class="sheet-body" novalidate>
         ${head}

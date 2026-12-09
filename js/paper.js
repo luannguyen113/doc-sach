@@ -232,6 +232,11 @@ async function readImage(key, imageBlob, job) {
             notes.push(`${m.replace('gemini-', '')}: ${e.status === 'timeout' ? 'quá giờ' : e.status || 'lỗi'}`);
             if (e.status === 404) await markDead(m);
             if (e.status === 400 || e.status === 403) { if (!done) { done = true; reject(e); } return; }
+            // 402: tài khoản Gemini hết tiền trả trước — model nào cũng sẽ lỗi y hệt, dừng luôn.
+            if (e.status === 402) {
+              if (!done) { done = true; reject(new Error('Gemini báo hết tiền trả trước (lỗi 402). Nạp thêm credit trong trang Billing của Google AI Studio, hoặc tự gõ đoạn này.')); }
+              return;
+            }
             launch();
             finishFail();
           });
