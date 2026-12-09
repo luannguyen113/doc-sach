@@ -72,6 +72,8 @@ const S = {
 
 // ---------------- Khởi động ----------------
 async function boot() {
+  // Vừa quay về từ trang đăng nhập Google (iPhone/iPad): lấy token và trả lại địa chỉ cũ trước khi dựng màn.
+  const authBack = await auth.handleRedirect().catch(() => ({ ok: false, message: 'Đăng nhập không thành công' }));
   loadWall();
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -128,6 +130,7 @@ async function boot() {
   const shared = readShareParams();
   route();
   if (shared) openArticleEditor(shared);
+  if (authBack) toast(authBack.ok ? 'Đã kết nối Google Drive' : authBack.message);
   await refresh();
 }
 
