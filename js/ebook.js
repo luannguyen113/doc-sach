@@ -7,6 +7,7 @@ import '../vendor/foliate/view.js';
 import { Overlayer } from '../vendor/foliate/overlayer.js';
 import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml, fillSlider } from './ui.js';
 import { Listener, buildDomChunk } from './tts.js';
+import { getSpreadMode, setSpreadMode, wantDouble, spreadRowHtml, markSpreadRow, nextSpreadMode } from './spread.js';
 import { FONTS, FONT_KEYS, fontPref, fontStack, fontFaceCss, setFont } from './fonts.js';
 
 export const REFLOW_FORMATS = ['epub', 'mobi', 'prc', 'azw3', 'azw'];
@@ -95,6 +96,7 @@ export class EbookReader {
   constructor(host, o) {
     this.host = host;
     this.o = { kind: 'text', dir: 'ltr', ...o };
+    this.mode = o.layout || getSpreadMode(); // Tự xoay 1/2 trang (v1.27.0), riêng từng máy
     this.st = { ...REFLOW_DEFAULT, ...(o.style || {}) };
     this.closed = false;
     this.loc = null;
@@ -138,6 +140,7 @@ export class EbookReader {
               <button type="button" data-flow="scrolled">Cuộn dọc</button>
             </div>
             ${themeSegHtml()}
+            ${spreadRowHtml()}
           </div>
         </div>
         <div class="rd-stage" aria-label="Nội dung sách"></div>
@@ -193,6 +196,7 @@ export class EbookReader {
     }
     this.root.classList.toggle('eb-scrolled', st.flow === 'scrolled');
     markThemeSeg(this.panel);
+    markSpreadRow(this.panel, this.mode);
   }
 
   setStatus(text) { this.sub.textContent = text; }
@@ -391,6 +395,19 @@ export class EbookReader {
     r.setAttribute('margin', '40px');
     r.setAttribute('max-inline-size', '680px');
     r.setAttribute('max-column-count', '2');
+    this.applyColumns();
+  }
+
+  // v1.27.0: 1 hay 2 cột theo Tự xoay (cầm ngang 2, cầm dọc 1) hoặc theo lựa chọn tay. Cuộn dọc luôn 1 cột.
+  applyColumns() {
+    const r = this.view?.renderer;
+    if (!r) return;
+    const n = this.st.flow !== 'scrolled' && wantDouble(this.mode) ? '2' : '1';
+    if (r.getAttribute('column-count') !== n) r.setAttribute('column-count', n);
+  }
+
+  columnCount() {
+    return Number(this.view?.renderer?.getAttribute('column-count') || 1);
   }
 
   applyStyles() {
@@ -705,6 +722,16 @@ export class EbookReader {
       else if (b.dataset.spacing) this.setStyle('spacing', b.dataset.spacing);
       else if (b.dataset.flow) this.setStyle('flow', b.dataset.flow);
       else if (b.dataset.themeSet) { window.setTheme?.(b.dataset.themeSet); markThemeSeg(this.panel); }
+      else if (b.dataset.spread) {
+        const m = nextSpreadMode(b, this.mode, this.columnCount() > 1);
+        if (m) { this.mode = m; setSpreadMode(m); markSpreadRow(this.panel, m); this.applyColumns(); }
+      }
+    }, sig);
+    // Xoay máy / gập-mở Fold: chỉ đổi số cột khi đang Tự xoay (paginator tự giữ đúng đoạn đang đọc).
+    let spT = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(spT);
+      spT = setTimeout(() => { if (!this.closed && this.mode === 'auto') this.applyColumns(); }, 120);
     }, sig);
     for (const el of [this.head, this.foot]) {
       el.addEventListener('pointerdown', () => { if (this.panel.hidden) this.armHide(6000); }, sig);

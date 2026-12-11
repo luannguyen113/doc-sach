@@ -425,6 +425,7 @@ export class Paginator extends HTMLElement {
     static observedAttributes = [
         'flow', 'gap', 'margin',
         'max-inline-size', 'max-block-size', 'max-column-count',
+        'column-count', // [doc-sach] ép số cột 1 hoặc 2 (Tự xoay 1/2 trang do app quyết định)
     ]
     #root = this.attachShadow({ mode: 'closed' })
     #observer = new ResizeObserver(() => this.render())
@@ -637,6 +638,15 @@ export class Paginator extends HTMLElement {
             case 'max-column-count':
                 this.#top.style.setProperty('--_' + name, value)
                 break
+            case 'column-count': {
+                // [doc-sach] ép số cột cho cả màn dọc lẫn ngang; bỏ attribute thì về cách tính gốc
+                const n = parseInt(value)
+                for (const k of ['--_max-column-count', '--_max-column-count-portrait'])
+                    if (n > 0) this.#top.style.setProperty(k, n)
+                    else this.#top.style.removeProperty(k)
+                this.render()
+                break
+            }
             case 'max-inline-size':
                 // needs explicit `render()` as it doesn't necessarily resize
                 this.#top.style.setProperty('--_' + name, value)
@@ -729,7 +739,11 @@ export class Paginator extends HTMLElement {
             return { flow, margin, gap, columnWidth }
         }
 
-        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
+        // [doc-sach] số cột do app ép (column-count); màn quá hẹp (< 500px) thì vẫn 1 cột
+        const forced = parseInt(this.getAttribute('column-count'))
+        const divisor = forced > 0
+            ? (forced > 1 && size < 500 ? 1 : forced)
+            : Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
         const columnWidth = (size / divisor) - gap
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
 

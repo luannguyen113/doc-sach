@@ -3,6 +3,7 @@
 import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
 import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml, fillSlider } from './ui.js';
 import { Listener, splitSentences, detectLang } from './tts.js';
+import { getSpreadMode, setSpreadMode, wantDouble, spreadRowHtml, markSpreadRow, nextSpreadMode } from './spread.js';
 
 const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.mjs';
@@ -41,7 +42,7 @@ const MAX_PIXELS = 16e6;
 
 export class Reader {
   /**
-   * o: { title, subtitle, kind: 'manga'|'text', dir: 'rtl'|'ltr', layout: 'auto'|'single'|'double',
+   * o: { title, subtitle, kind: 'manga'|'text', dir: 'rtl'|'ltr', layout: 'auto'|'single'|'double' (bỏ trống = chế độ riêng của máy, xem spread.js),
    *      coverAlone: bool, startPage, onPosition(pos), onActivity(), onPrefChange(key, value),
    *      highlightsFor(page) -> [{ id, rects }], onSelection(action, { page, text, rects }), onHighlightTap(id), flashId,
    *      bookmarks() -> [{ id, page, label }], addBookmark({ page, fraction, label }), removeBookmarks(ids),
@@ -50,6 +51,7 @@ export class Reader {
   constructor(host, o) {
     this.host = host;
     this.o = o;
+    if (!o.layout) o.layout = getSpreadMode();
     this.page = Math.max(1, o.startPage || 1);
     this.total = 0;
     this.z = 1;
@@ -83,13 +85,8 @@ export class Reader {
             <button type="button" data-kind="text">Sách chữ</button>
             <button type="button" data-kind="manga">Truyện tranh</button>
           </div>
-          <div class="seg" role="group" aria-label="Bố cục">
-            <span class="seg-label">Bố cục</span>
-            <button type="button" data-layout="auto">Tự động</button>
-            <button type="button" data-layout="single">1 trang</button>
-            <button type="button" data-layout="double">2 trang</button>
-          </div>
           ${themeSegHtml()}
+          ${spreadRowHtml()}
           <label class="switch-row"><span>Trang bìa đứng riêng khi xem 2 trang</span><input type="checkbox" class="rd-cover"></label>
           <div class="inline-btns"><button type="button" class="btn ghost rd-goto-btn">Tới trang…</button><button type="button" class="btn ghost rd-bms-btn">Dấu trang…</button></div>
         </div>
@@ -153,7 +150,7 @@ export class Reader {
     this.btnRight.setAttribute('aria-label', rtl ? 'Trang trước (sang phải)' : 'Trang sau');
     this.slider.dir = rtl ? 'rtl' : 'ltr';
     this.panel.querySelectorAll('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === o.kind)));
-    this.panel.querySelectorAll('[data-layout]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.layout === o.layout)));
+    markSpreadRow(this.panel, o.layout);
     this.coverBox.checked = o.coverAlone;
     markThemeSeg(this.panel);
     this.btnZoom.setAttribute('aria-label', this.z > 1 ? 'Thu nhỏ' : 'Phóng to');
@@ -227,12 +224,9 @@ export class Reader {
   }
 
   // ---------- Bố cục ----------
+  // v1.27.0: Tự xoay → cầm ngang 2 trang, cầm dọc 1 trang (xem spread.js). Áp dụng cả sách chữ lẫn truyện tranh.
   isDouble() {
-    const { layout, kind } = this.o;
-    if (layout === 'single') return false;
-    if (layout === 'double') return true;
-    const r = this.stage.clientWidth / Math.max(1, this.stage.clientHeight);
-    return kind === 'manga' ? r >= 0.75 : r >= 1.25;
+    return wantDouble(this.o.layout);
   }
 
   spreadFor(p) {
@@ -938,7 +932,14 @@ export class Reader {
         this.setOption('kind', kind);
         this.o.onPrefChange?.('dir', this.o.dir);
       }
-      if (b.dataset.layout) this.setOption('layout', b.dataset.layout);
+      const m = nextSpreadMode(b, this.o.layout, this.spreadFor(this.page).length > 1);
+      if (m) {
+        this.o.layout = m;
+        setSpreadMode(m);
+        this.applyChrome();
+        this.cache.clear();
+        this.display(true);
+      }
       if (b.dataset.themeSet) { window.setTheme?.(b.dataset.themeSet); markThemeSeg(this.panel); }
     }, sig);
     this.coverBox.addEventListener('change', () => this.setOption('coverAlone', this.coverBox.checked), sig);

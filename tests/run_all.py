@@ -544,6 +544,85 @@ SILENCE_B64 = __import__('base64').b64encode(open(os.path.join(TESTS, 'samples',
 TTS = {'requests': [], 'fail': None}
 
 
+def test_spread(b):
+    """v1.27.0: Tự xoay 1/2 trang — cầm dọc 1 trang, cầm ngang 2 trang; chip tắt thì chọn tay; nhớ riêng từng máy."""
+    ctx = b.new_context(viewport={'width': 884, 'height': 1000}, service_workers='block')  # Fold mở, cầm dọc
+    ctx.add_init_script(FAKE_SPEECH)
+    pg = open_reader(ctx, 'cbz', '&kind=manga&layout=device')
+    n_pages = "document.querySelectorAll('.rd-spread .rd-pg').length"
+    def settle(w, h):
+        pg.set_viewport_size({'width': w, 'height': h})
+        pg.wait_for_timeout(900)
+    check('Tự xoay: mặc định bật (chưa chọn gì trên máy)', pg.evaluate("R.o.layout") == 'auto')
+    pg.evaluate('R.goTo(4)')
+    pg.wait_for_timeout(700)
+    check('Tự xoay: Fold mở cầm dọc → 1 trang to', pg.evaluate(n_pages) == 1, str(pg.evaluate(n_pages)))
+    settle(1000, 884)
+    check('Tự xoay: Fold mở cầm ngang → 2 trang', pg.evaluate(n_pages) == 2, str(pg.evaluate(n_pages)))
+    check('Tự xoay: xoay máy giữ đúng trang đang đọc', 4 in pg.evaluate('R.spreadFor(R.page)'), str(pg.evaluate('R.spreadFor(R.page)')))
+    settle(820, 1180)
+    check('Tự xoay: iPad cầm dọc → 1 trang', pg.evaluate(n_pages) == 1)
+    check('Tự xoay: quay lại 1 trang vẫn đúng trang 4', pg.evaluate('R.page') == 4, str(pg.evaluate('R.page')))
+    settle(1180, 820)
+    check('Tự xoay: iPad cầm ngang → 2 trang', pg.evaluate(n_pages) == 2)
+    settle(800, 360)
+    check('Tự xoay: màn ngoài Fold cầm ngang vẫn 1 trang', pg.evaluate(n_pages) == 1)
+    settle(1180, 820)
+    pg.evaluate("document.querySelector('.rd-more').click()")
+    vis = "[...document.querySelectorAll('.rd-panel .spread-fix')].filter((b) => !b.hidden).length"
+    check('Chip: đang bật thì ẩn nút 1 trang / 2 trang', pg.evaluate(vis) == 0)
+    pg.evaluate("document.querySelector('.rd-panel .spread-auto').click()")
+    pg.wait_for_timeout(700)
+    check('Chip: tắt Tự xoay giữ số trang đang thấy (2 trang) và lưu riêng máy',
+          pg.evaluate("localStorage.getItem('spreadMode')") == 'double' and pg.evaluate(n_pages) == 2,
+          str(pg.evaluate("localStorage.getItem('spreadMode')")))
+    check('Chip: tắt thì hiện nút 1 trang / 2 trang', pg.evaluate(vis) == 2)
+    check('Chip: nhãn ghi rõ Tắt', 'Tắt' in pg.evaluate("document.querySelector('.spread-auto').textContent"))
+    settle(820, 1180)
+    check('Chip tắt: xoay dọc vẫn giữ 2 trang', pg.evaluate(n_pages) == 2)
+    pg.evaluate("document.querySelector('.rd-panel [data-spread=\"single\"]').click()")
+    pg.wait_for_timeout(700)
+    settle(1180, 820)
+    check('Chip tắt: chọn 1 trang thì xoay ngang vẫn 1 trang', pg.evaluate(n_pages) == 1 and pg.evaluate("localStorage.getItem('spreadMode')") == 'single')
+    pg.evaluate("document.querySelector('.rd-panel .spread-auto').click()")
+    pg.wait_for_timeout(700)
+    check('Chip: bật lại Tự xoay → cầm ngang 2 trang', pg.evaluate(n_pages) == 2 and pg.evaluate("localStorage.getItem('spreadMode')") == 'auto')
+    check('Chế độ không ghi vào dữ liệu đồng bộ', pg.evaluate("import('/js/sync.js').then((m) => m.getPref('spreadMode'))") is None)
+    pg.close()
+
+    # PDF sách chữ cũng theo Tự xoay
+    pg = open_reader(ctx, 'pdf', '&layout=device')
+    pg.evaluate('R.goTo(2)')  # trang bìa đứng riêng nên xem từ trang 2
+    pg.set_viewport_size({'width': 1180, 'height': 820})
+    pg.wait_for_timeout(900)
+    check('Tự xoay: PDF sách chữ cầm ngang → 2 trang', pg.evaluate(n_pages) == 2, str(pg.evaluate(n_pages)))
+    pg.set_viewport_size({'width': 820, 'height': 1180})
+    pg.wait_for_timeout(900)
+    check('Tự xoay: PDF sách chữ cầm dọc → 1 trang', pg.evaluate(n_pages) == 1)
+    pg.close()
+
+    # EPUB: 2 cột khi cầm ngang, 1 cột khi cầm dọc
+    pe = open_reader(ctx, 'epub', '&layout=device')
+    cols = "R.view.renderer.getAttribute('column-count')"
+    check('Tự xoay: EPUB iPad cầm dọc → 1 cột', pe.evaluate(cols) == '1', str(pe.evaluate(cols)))
+    pe.set_viewport_size({'width': 1180, 'height': 820})
+    pe.wait_for_timeout(900)
+    check('Tự xoay: EPUB cầm ngang → 2 cột', pe.evaluate(cols) == '2', str(pe.evaluate(cols)))
+    pe.set_viewport_size({'width': 800, 'height': 360})
+    pe.wait_for_timeout(900)
+    check('Tự xoay: EPUB màn ngoài Fold cầm ngang → 1 cột', pe.evaluate(cols) == '1')
+    pe.set_viewport_size({'width': 884, 'height': 1000})
+    pe.wait_for_timeout(500)
+    pe.evaluate("document.querySelector('.rd-more').click()")
+    pe.evaluate("document.querySelector('.rd-panel .spread-auto').click()")
+    pe.evaluate("document.querySelector('.rd-panel [data-spread=\"double\"]').click()")
+    pe.wait_for_timeout(900)
+    check('Chip tắt: EPUB chọn 2 trang thì cầm dọc vẫn 2 cột', pe.evaluate(cols) == '2')
+    pe.evaluate("document.querySelector('.rd-panel .spread-auto').click()")
+    pe.close()
+    ctx.close()
+
+
 def tts_route(route):
     import re as _re
     req = route.request
@@ -704,6 +783,7 @@ with sync_playwright() as p:
     test_ui_v119(ctx)
     ctx.close()
     test_groups(b)
+    test_spread(b)
     test_sync(b)
     test_cloud(b)
     b.close()
