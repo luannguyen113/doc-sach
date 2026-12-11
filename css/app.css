@@ -276,6 +276,8 @@ dialog.sheet { max-height: 92dvh; overflow: auto; }
 .rd-pg { position: relative; flex-shrink: 0; background: #fff;
   --user-unit: 1; --total-scale-factor: calc(var(--scale-factor) * var(--user-unit)); --scale-round-x: 1px; --scale-round-y: 1px; }
 .rd-pg canvas { width: 100%; height: 100%; }
+/* v1.28.0: khung cắt lề trắng — trang .rd-pg bên trong vẫn đủ kích thước, chỉ phần lề bị che */
+.rd-crop { position: relative; flex-shrink: 0; overflow: hidden; }
 .rd-hls { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
 .rd-hls i { position: absolute; display: block; background: rgb(250 204 21 / .45); mix-blend-mode: multiply; border-radius: 2px; }
 .rd-hls i.flash { animation: hl-flash .7s ease-in-out 3; }

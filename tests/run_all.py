@@ -634,6 +634,63 @@ def test_spread(b):
     ctx.close()
 
 
+def test_crop(b):
+    """v1.28.0: Tự cắt lề trắng (I2)."""
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'crop: {e}'))
+    pg.goto(f'{BASE}/index.html'); pg.wait_for_timeout(500)
+    r = pg.evaluate("""import('/js/crop.js').then((m) => {
+      const mk = (fn) => { const c = document.createElement('canvas'); c.width = 600; c.height = 800; const x = c.getContext('2d'); fn(x); return c; };
+      const white = (x) => { x.fillStyle = '#fff'; x.fillRect(0, 0, 600, 800); };
+      const text = mk((x) => { white(x); x.fillStyle = '#000'; x.fillRect(120, 100, 300, 500); });
+      const light = mk((x) => { white(x); x.fillStyle = '#ccc'; x.fillRect(150, 200, 200, 4); });
+      const bleed = mk((x) => { const g = x.createLinearGradient(0, 0, 600, 800); g.addColorStop(0, '#f00'); g.addColorStop(1, '#00f'); x.fillStyle = g; x.fillRect(0, 0, 600, 800); });
+      const speck = mk((x) => { white(x); x.fillStyle = '#000'; x.fillRect(200, 300, 200, 200); x.fillRect(10, 10, 2, 2); });
+      const sepia = mk((x) => { x.fillStyle = '#f4ecd8'; x.fillRect(0, 0, 600, 800); x.fillStyle = '#222'; x.fillRect(60, 80, 480, 640); });
+      const r = (b) => b && [b.l, b.t, b.r, b.b].map((v) => Math.round(v * 100) / 100);
+      return { text: r(m.contentBox(text)), light: r(m.contentBox(light)), bleed: r(m.contentBox(bleed)), blank: m.contentBox(mk(white)),
+        speck: r(m.contentBox(speck)), sepia: r(m.contentBox(sepia)), none: m.viewBox({ l: 0.01, t: 0.01, r: 0.99, b: 0.99 }),
+        grow: [m.grows({ l: .1, t: .1, r: .9, b: .9 }, { l: .1, t: .1, r: .9, b: .9 }), m.grows({ l: .1, t: .1, r: .9, b: .9 }, { l: .05, t: .1, r: .9, b: .9 })] };
+    })""")
+    check('Cắt lề: dò đúng khung nội dung trên nền trắng', r['text'] and all(abs(x - y) <= 0.011 for x, y in zip(r['text'], [0.2, 0.125, 0.7, 0.75])), str(r['text']))
+    check('Cắt lề: không bỏ sót dòng chữ nhạt', r['light'] is not None and r['light'][1] <= 0.25 and r['light'][0] <= 0.25, str(r['light']))
+    check('Cắt lề: trang tràn viền (ảnh chạm mép) không cắt', r['bleed'] == [0, 0, 1, 1], str(r['bleed']))
+    check('Cắt lề: trang trắng bỏ qua', r['blank'] is None)
+    check('Cắt lề: bỏ qua hạt bụi lẻ ở lề', r['speck'] is not None and r['speck'][0] >= 0.3, str(r['speck']))
+    check('Cắt lề: nền kem (scan ngả màu) vẫn dò đúng', r['sepia'] is not None and r['sepia'][0] == 0.1, str(r['sepia']))
+    check('Cắt lề: lề quá mỏng thì không cắt', r['none'] is None)
+    check('Cắt lề: khung chỉ nới ra, không thu vào', r['grow'] == [False, True], str(r['grow']))
+    pg.close()
+
+    pg = open_reader(ctx, 'pdf', '&ck=t1')
+    pg.evaluate('R.goTo(2)'); pg.wait_for_timeout(1200)
+    info = pg.evaluate("(() => { const f = document.querySelector('.rd-crop'); const p = f?.querySelector('.rd-pg'); return f && [f.getBoundingClientRect().width, p.getBoundingClientRect().width]; })()")
+    check('Cắt lề: trang 2 được cắt, chữ to hơn (trang đủ khổ rộng hơn khung nhìn)', bool(info) and info[1] > info[0] * 1.3, str(info))
+    check('Cắt lề: giữ số trang in ở chân trang', pg.evaluate("R.boxes.book.b") > 0.9, str(pg.evaluate("R.boxes.book")))
+    check('Cắt lề: lưu khung cắt trên máy', 'book' in pg.evaluate("JSON.parse(localStorage.getItem('cropbox:t1') || '{}')"))
+    select_pdf(pg, 'Buổi chiều', 0, 10)
+    on = pg.evaluate("R.readSelection()")
+    pg.click('.rd-selbar [data-sel="highlight"]'); pg.wait_for_timeout(200)
+    # So với khi tắt cắt lề: cùng đoạn chọn → cùng toạ độ highlight
+    pg.evaluate("R.showChrome(60000); document.querySelector('.rd-more').click()")
+    pg.click('.rd-crop-sw'); pg.wait_for_timeout(900)
+    check('Cắt lề: tắt công tắc thì hiện cả trang', pg.evaluate("document.querySelectorAll('.rd-crop').length") == 0 and pg.evaluate('R.o.crop') is False)
+    select_pdf(pg, 'Buổi chiều', 0, 10)
+    off = pg.evaluate("R.readSelection()")
+    same = on and off and on['page'] == off['page'] and len(on['rects']) == len(off['rects']) and all(abs(a - b) < 0.004 for ra, rb in zip(on['rects'], off['rects']) for a, b in zip(ra, rb))
+    check('Cắt lề: highlight/chọn chữ đúng toạ độ khi bật hay tắt cắt lề', bool(same), f'{on} vs {off}')
+    pg.close()
+    pg = open_reader(ctx, 'pdf', '&ck=t1')
+    check('Cắt lề: mở lại sách dùng ngay khung đã lưu', pg.evaluate("Boolean(R.boxes.book)"))
+    pg.close()
+    pg = open_reader(ctx, 'cbz', '&kind=manga')
+    pg.wait_for_timeout(800)
+    check('Cắt lề: truyện tranh tràn viền giữ nguyên trang', pg.evaluate("document.querySelectorAll('.rd-crop').length") == 0)
+    pg.close()
+    ctx.close()
+
+
 def tts_route(route):
     import re as _re
     req = route.request
@@ -795,6 +852,7 @@ with sync_playwright() as p:
     ctx.close()
     test_groups(b)
     test_spread(b)
+    test_crop(b)
     test_sync(b)
     test_cloud(b)
     b.close()

@@ -2,6 +2,7 @@
 // Mỗi trang = khung .rd-pg gồm: ảnh trang (canvas) + lớp highlight + lớp chữ trong suốt (để chọn chữ, highlight, tìm Google).
 import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml, fillSlider } from './ui.js';
 import { Listener, splitSentences, detectLang } from './tts.js';
+import { contentBox, unionBox, grows, viewBox, loadBoxes, saveBoxes } from './crop.js';
 import { getSpreadMode, setSpreadMode, wantDouble, spreadRowHtml, markSpreadRow, nextSpreadMode } from './spread.js';
 
 const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
@@ -52,7 +53,7 @@ const MAX_PIXELS = 16e6;
 export class Reader {
   /**
    * o: { title, subtitle, kind: 'manga'|'text', dir: 'rtl'|'ltr', layout: 'auto'|'single'|'double' (bỏ trống = chế độ riêng của máy, xem spread.js),
-   *      coverAlone: bool, startPage, onPosition(pos), onActivity(), onPrefChange(key, value),
+   *      coverAlone: bool, crop: bool (cắt lề trắng), cropKey (khoá lưu khung cắt trên máy), startPage, onPosition(pos), onActivity(), onPrefChange(key, value),
    *      highlightsFor(page) -> [{ id, rects }], onSelection(action, { page, text, rects }), onHighlightTap(id), flashId,
    *      bookmarks() -> [{ id, page, label }], addBookmark({ page, fraction, label }), removeBookmarks(ids),
    *      ttsRate, onTtsRate(v), onListen(on) }
@@ -61,6 +62,9 @@ export class Reader {
     this.host = host;
     this.o = o;
     if (!o.layout) o.layout = getSpreadMode();
+    o.crop = Boolean(o.crop);
+    this.boxes = loadBoxes(o.cropKey); // { book: khung chung cả cuốn, cover: khung trang bìa } — chưa thêm lề an toàn
+    this.measured = new Set();
     this.page = Math.max(1, o.startPage || 1);
     this.total = 0;
     this.z = 1;
@@ -96,6 +100,7 @@ export class Reader {
           </div>
           ${themeSegHtml()}
           ${spreadRowHtml()}
+          <label class="switch-row"><span>Cắt lề trắng</span><input type="checkbox" class="rd-crop-sw"></label>
           <label class="switch-row"><span>Trang bìa đứng riêng khi xem 2 trang</span><input type="checkbox" class="rd-cover"></label>
           <div class="inline-btns"><button type="button" class="btn ghost rd-goto-btn">Tới trang…</button><button type="button" class="btn ghost rd-bms-btn">Dấu trang…</button></div>
         </div>
@@ -139,6 +144,7 @@ export class Reader {
     this.btnZoom = $('.rd-zoom');
     this.btnMore = $('.rd-more');
     this.coverBox = $('.rd-cover');
+    this.cropSw = $('.rd-crop-sw');
     this.selBar = $('.rd-selbar');
     this.btnBm = $('.rd-bm');
     this.btnTts = $('.rd-tts-btn');
@@ -161,6 +167,7 @@ export class Reader {
     this.panel.querySelectorAll('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === o.kind)));
     markSpreadRow(this.panel, o.layout);
     this.coverBox.checked = o.coverAlone;
+    this.cropSw.checked = o.crop;
     markThemeSeg(this.panel);
     this.btnZoom.setAttribute('aria-label', this.z > 1 ? 'Thu nhỏ' : 'Phóng to');
     this.btnZoom.innerHTML = icon(this.z > 1 ? 'zoomout' : 'zoom');
@@ -260,17 +267,67 @@ export class Reader {
     return this.sizes.get(n);
   }
 
+  // v1.28.0: khung cắt lề của trang n (đã thêm lề an toàn), null = không cắt.
+  boxFor(n) {
+    if (!this.o.crop) return null;
+    return viewBox(n === 1 ? this.boxes.cover : this.boxes.book);
+  }
+
+  // Mỗi trang: w = bề rộng CẢ trang (để vẽ), vw/vh = phần nhìn thấy sau khi cắt lề.
   async layoutFor(spread) {
     const W = this.stage.clientWidth;
     const H = this.stage.clientHeight;
     const sizes = await Promise.all(spread.map((n) => this.pageSize(n)));
+    const boxes = spread.map((n) => this.boxFor(n));
+    const fw = (i) => (boxes[i] ? boxes[i].r - boxes[i].l : 1);
+    const fh = (i) => (boxes[i] ? boxes[i].b - boxes[i].t : 1);
+    const out = (n, i, vw) => {
+      const w = vw / fw(i);
+      const ratio = sizes[i].h / sizes[i].w;
+      return { n, w, ratio, box: boxes[i], vw, vh: w * ratio * fh(i) };
+    };
     if (this.o.kind === 'text' && spread.length === 1) {
       // Sách chữ 1 trang: vừa chiều rộng, cuộn dọc nếu trang cao hơn màn.
-      return [{ n: spread[0], w: Math.min(W, 1100) * this.z, ratio: sizes[0].h / sizes[0].w }];
+      return [out(spread[0], 0, Math.min(W, 1100) * this.z)];
     }
-    const unitW = sizes.reduce((a, s) => a + s.w / s.h, 0);
+    const eff = sizes.map((s, i) => ({ w: s.w * fw(i), h: s.h * fh(i) }));
+    const unitW = eff.reduce((a, s) => a + s.w / s.h, 0);
     const h = Math.min(H, W / unitW);
-    return spread.map((n, i) => ({ n, w: h * (sizes[i].w / sizes[i].h) * this.z, ratio: sizes[i].h / sizes[i].w }));
+    return spread.map((n, i) => out(n, i, h * (eff[i].w / eff[i].h) * this.z));
+  }
+
+  // Bọc trang vào khung cắt lề (khung trang .rd-pg vẫn là CẢ trang, nên highlight/chọn chữ/nghe giữ nguyên toạ độ).
+  frame(w, l) {
+    if (!l.box) { w.style.margin = ''; return w; }
+    const f = document.createElement('div');
+    f.className = 'rd-crop';
+    f.style.width = `${Math.round(l.vw)}px`;
+    f.style.height = `${Math.round(l.vh)}px`;
+    w.style.margin = `${-Math.round(l.box.t * l.w * l.ratio)}px 0 0 ${-Math.round(l.box.l * l.w)}px`;
+    f.appendChild(w);
+    return f;
+  }
+
+  // Dò khung nội dung từ ảnh trang vừa vẽ; khung chung nới ra thì vẽ lại.
+  measure(n, canvas) {
+    if (this.measured.has(n)) return;
+    this.measured.add(n);
+    setTimeout(() => {
+      if (this.closed) return;
+      let box = null;
+      try { box = contentBox(canvas); } catch { return; }
+      if (!box) return; // trang trắng
+      const k = n === 1 ? 'cover' : 'book';
+      const next = unionBox(this.boxes[k], box);
+      if (!grows(this.boxes[k], next)) return;
+      this.boxes[k] = next;
+      saveBoxes(this.o.cropKey, this.boxes);
+      if (!this.o.crop) return;
+      const showing = [...this.spreadEl.querySelectorAll('.rd-pg')].map((x) => Number(x.dataset.page));
+      if (!showing.some((p) => (p === 1) === (n === 1))) return; // trang đang hiện không dùng khung này
+      clearTimeout(this.cropT);
+      this.cropT = setTimeout(() => { if (!this.closed) this.display(false).then(() => this.tts?.relayout()); }, 80);
+    }, 0);
   }
 
   // Trả về khung trang .rd-pg (canvas đã vẽ). Lớp chữ dựng sau, chỉ cho các trang đang hiện.
@@ -295,6 +352,7 @@ export class Reader {
       c.setAttribute('role', 'img');
       c.setAttribute('aria-label', `Trang ${n}`);
       await pg.render({ canvas: c, viewport: vp }).promise;
+      this.measure(n, c);
       const w = document.createElement('div');
       w.className = 'rd-pg';
       w.dataset.page = String(n);
@@ -331,7 +389,7 @@ export class Reader {
       if (seq !== this.seq) return;
       clearTimeout(loadingTimer);
       if (!this.msgEl.querySelector('button:not([hidden])')) this.hideMsg();
-      this.spreadEl.replaceChildren(...canvases);
+      this.spreadEl.replaceChildren(...canvases.map((w, i) => this.frame(w, lay[i])));
       this.hideSelBar();
       for (const w of canvases) { this.drawHighlights(w); this.ensureTextLayer(w); }
       if (this.o.flashId) { this.flash(this.o.flashId); this.o.flashId = null; }
@@ -952,6 +1010,7 @@ export class Reader {
       if (b.dataset.themeSet) { window.setTheme?.(b.dataset.themeSet); markThemeSeg(this.panel); }
     }, sig);
     this.coverBox.addEventListener('change', () => this.setOption('coverAlone', this.coverBox.checked), sig);
+    this.cropSw.addEventListener('change', () => { this.o.crop = this.cropSw.checked; this.o.onPrefChange?.('crop', this.o.crop); this.display(false).then(() => this.tts?.relayout()); }, sig);
     this.slider.addEventListener('change', () => { this.o.onJump?.(); this.goTo(Number(this.slider.value)); }, sig);
     this.slider.addEventListener('input', () => {
       fillSlider(this.slider);

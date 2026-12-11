@@ -7,6 +7,8 @@ const kind = new URLSearchParams(location.search).get('k');
 const host = document.querySelector('.reader-host');
 window.log = [];
 // ?layout=device: không truyền bố cục, trình đọc dùng chế độ Tự xoay 1/2 trang riêng của máy (v1.27.0).
+// Cắt lề trắng (v1.28.0) bật sẵn như trong app; ?crop=0 để tắt, ?ck=<khoá> để lưu khung cắt.
+const CROP = new URLSearchParams(location.search).get('crop') !== '0';
 const LAYOUT = new URLSearchParams(location.search).get('layout') === 'device' ? undefined : 'single';
 window.marks = [];
 const common = {
@@ -30,7 +32,7 @@ if (new URLSearchParams(location.search).get('cloud')) {
 if (kind === 'pdf') {
   const { Reader } = await import('/js/reader.js');
   const buf = await (await fetch('/tests/samples/book.pdf')).arrayBuffer();
-  const r = new Reader(host, { ...common, kind: 'text', dir: 'ltr', layout: LAYOUT, coverAlone: true, startPage: 1 });
+  const r = new Reader(host, { ...common, kind: 'text', dir: 'ltr', layout: LAYOUT, coverAlone: true, crop: CROP, cropKey: new URLSearchParams(location.search).get('ck') || undefined, startPage: 1 });
   window.R = r;
   await r.open({ length: buf.byteLength, read: async (s, e) => buf.slice(s, e), chunk: 65536 });
 } else if (kind === 'cbz') {
@@ -39,7 +41,7 @@ if (kind === 'pdf') {
   const buf = await (await fetch('/tests/samples/book.cbz')).arrayBuffer();
   window.bytesRead = 0;
   window.fileSize = buf.byteLength;
-  const r = new Reader(host, { ...common, kind: new URLSearchParams(location.search).get('kind') || 'text', dir: 'ltr', layout: LAYOUT, coverAlone: true, startPage: 1 });
+  const r = new Reader(host, { ...common, kind: new URLSearchParams(location.search).get('kind') || 'text', dir: 'ltr', layout: LAYOUT, coverAlone: true, crop: CROP, cropKey: new URLSearchParams(location.search).get('ck') || undefined, startPage: 1 });
   window.R = r;
   await r.open({ length: buf.byteLength, read: async (s, e) => { bytesRead += e - s; return buf.slice(s, e); }, chunk: 65536, format: 'cbz' });
 } else {

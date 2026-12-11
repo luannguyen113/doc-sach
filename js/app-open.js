@@ -29,6 +29,7 @@ async function openBook(id) {
   const kind = (await getPref(`kind:${x.key}`)) || (isMangaGenre(b.genre) ? 'manga' : 'text');
   const dir = (await getPref(`dir:${x.key}`)) || (kind === 'manga' ? 'rtl' : 'ltr');
   const coverAlone = (await getPref(`coverAlone:${x.key}`)) ?? true;
+  const crop = (await getPref(`crop:${x.key}`)) ?? true; // v1.28.0: cắt lề trắng, mặc định bật, nhớ theo cuốn/bộ
   const p = S.progress[id];
   const jump = S.jump && S.jump.id === id ? S.jump : null;
   S.jump = null;
@@ -40,7 +41,7 @@ async function openBook(id) {
   const reader = new Reader(host, {
     title: displayTitle(b),
     subtitle: b.genre,
-    kind, dir, coverAlone, // số trang (1/2) theo chế độ riêng của máy, xem spread.js
+    kind, dir, coverAlone, crop, cropKey: id, // số trang (1/2) theo chế độ riêng của máy, xem spread.js
     startPage: jump ? jump.page : (p && !p.finished ? p.page : 1),
     flashId: jump?.flashId || null,
     onPosition: (pos) => savePosition(b, pos),

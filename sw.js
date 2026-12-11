@@ -6,7 +6,7 @@ const VENDOR = 'vendor-pdfjs-6.5.438-foliate-78914ae-p2'; // -p2: paginator.js c
 const SHELL_FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css', './css/fonts.css',
   './js/app.js', './js/config.js', './js/db.js', './js/auth.js', './js/drive.js',
-  './js/storage.js', './js/sync.js', './js/reader.js', './js/ui.js', './js/articles.js', './js/stats.js', './js/paper.js', './js/highlights.js', './js/podcast.js', './js/ratings.js', './js/ebook.js', './js/theme.js', './js/bookmarks.js', './js/tts.js', './js/cloudtts.js', './js/wallpaper.js', './js/fonts.js', './js/resume.js', './js/cbz.js', './js/spread.js',
+  './js/storage.js', './js/sync.js', './js/reader.js', './js/ui.js', './js/articles.js', './js/stats.js', './js/paper.js', './js/highlights.js', './js/podcast.js', './js/ratings.js', './js/ebook.js', './js/theme.js', './js/bookmarks.js', './js/tts.js', './js/cloudtts.js', './js/wallpaper.js', './js/fonts.js', './js/resume.js', './js/cbz.js', './js/spread.js', './js/crop.js',
   './js/app-state.js', './js/app-model.js', './js/app-library.js', './js/app-paper.js', './js/app-ratings.js', './js/app-notes.js', './js/app-settings.js', './js/app-open.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
