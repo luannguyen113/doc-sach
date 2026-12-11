@@ -1,15 +1,24 @@
 // Trình đọc PDF: 2 chế độ (Sách chữ / Truyện tranh), 1 hoặc 2 trang, lật phải→trái, đọc từng phần.
 // Mỗi trang = khung .rd-pg gồm: ảnh trang (canvas) + lớp highlight + lớp chữ trong suốt (để chọn chữ, highlight, tìm Google).
-import * as pdfjs from '../vendor/pdfjs/pdf.min.mjs';
 import { esc, icon, toast, themeSegHtml, markThemeSeg, bookmarkListHtml, fillSlider } from './ui.js';
 import { Listener, splitSentences, detectLang } from './tts.js';
 import { getSpreadMode, setSpreadMode, wantDouble, spreadRowHtml, markSpreadRow, nextSpreadMode } from './spread.js';
 
 const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.mjs';
+// v1.28.0: PDF.js chỉ nạp khi mở sách PDF (CBZ không cần).
+let pdfjs = null;
+let RangeTransport = null;
+async function loadPdfjs() {
+  if (pdfjs) return pdfjs;
+  const m = await import('../vendor/pdfjs/pdf.min.mjs');
+  m.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.mjs';
+  RangeTransport = makeRangeTransport(m);
+  pdfjs = m;
+  return m;
+}
 
 // Nguồn dữ liệu theo từng đoạn byte: file trên máy hoặc Google Drive.
-class RangeTransport extends pdfjs.PDFDataRangeTransport {
+const makeRangeTransport = (pdfjsLib) => class extends pdfjsLib.PDFDataRangeTransport {
   constructor(length, initialData, read, onFail) {
     super(length, initialData);
     this.read = read;
@@ -174,7 +183,7 @@ export class Reader {
     this.showMsg('Đang mở sách…');
     if (src.format === 'cbz') return this.openCbz(src);
     const initLen = Math.min(src.length, 128 * 1024);
-    const init = new Uint8Array(await src.read(0, initLen));
+    const [init] = await Promise.all([src.read(0, initLen).then((b) => new Uint8Array(b)), loadPdfjs()]);
     if (this.closed) return;
     this.transport = new RangeTransport(src.length, init, src.read, () => {
       this.showMsg('Mất kết nối khi tải trang.', 'Thử lại', () => { this.hideMsg(); this.transport.retry(); });

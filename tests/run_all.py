@@ -443,6 +443,17 @@ def test_library(ctx):
     pg.click('[data-action="shelf-sort"]'); pg.click('.ss-mode[data-m="name"]'); pg.click('[data-save]'); pg.wait_for_timeout(300)
     check('Sắp xếp kệ: quay lại theo tên', chips() == ['Lịch sử', 'Truyện tranh', 'Văn học'], str(chips()))
     pg.close()
+    # v1.28.0: app tách nhiều file + bộ đọc PDF chỉ nạp khi mở sách
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'lazy: {e}'))
+    loaded = []
+    pg.on('request', lambda r: loaded.append(r.url))
+    pg.goto(f'{BASE}/index.html#/'); pg.wait_for_timeout(1500)
+    check('Nạp lười: mở app chưa tải bộ đọc PDF', not any('pdf.min.mjs' in u or '/js/reader.js' in u for u in loaded), str([u for u in loaded if 'pdf' in u]))
+    pg.evaluate("""(async () => { const b = await (await fetch('/tests/samples/book.pdf')).blob(); const m = await import('/js/storage.js'); await m.saveLocal('b1', b); })()""")
+    pg.evaluate("location.hash = '#/read/b1'"); pg.wait_for_timeout(2500)
+    check('Nạp lười: mở sách PDF từ thư viện thì tải bộ đọc và hiện trang', any('pdf.min.mjs' in u for u in loaded) and pg.evaluate("document.querySelectorAll('.rd-pg canvas').length") >= 1)
+    pg.close()
 
 def test_ui_v119(ctx):
     """v1.19.0: màu chủ đạo, font chữ chung, ly tiến độ (bộ truyện tính cả bộ), ống streak, 7 ống ở Thống kê, tai nghe gợn sóng."""
