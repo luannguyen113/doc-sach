@@ -535,6 +535,32 @@ export class EbookReader {
     return !this.closed && after != null && after !== before;
   }
 
+  // v1.28.0: ⏮ ở câu đầu đoạn đang đọc → câu trước trong chương (dựng lại cả chương), hoặc câu cuối chương trước.
+  async ttsRetreat(chunk) {
+    const c = this.ttsContents();
+    if (!c?.doc || this.closed) return null;
+    const lang = this.bookLang();
+    const cur = chunk?.sentences?.[0]?.range;
+    if (cur && cur.startContainer?.ownerDocument === c.doc) {
+      const full = buildDomChunk(c.doc, null, lang);
+      const cmp = (s) => { try { return s.range ? s.range.compareBoundaryPoints(0 /* START_TO_START */, cur) : 1; } catch { return 1; } };
+      const j = full.sentences.findIndex((s) => cmp(s) >= 0);
+      const at = j < 0 ? full.sentences.length : j;
+      // Đoạn đang đọc bắt đầu đúng đầu một câu → câu trước là at-1; bắt đầu giữa câu → câu chứa nó là at-1, câu trước là at-2.
+      const target = j >= 0 && cmp(full.sentences[j]) === 0 ? at - 1 : at - 2;
+      if (target >= 0) return { chunk: full, idx: target };
+    }
+    const r = this.view?.renderer;
+    if (!r) return null;
+    const before = c.index;
+    this.ttsMoving = true;
+    try { await r.prevSection(); } catch { /* bỏ qua */ } finally { this.ttsMoving = false; }
+    const c2 = this.ttsContents();
+    if (this.closed || !c2?.doc || c2.index === before) return null;
+    const prev = buildDomChunk(c2.doc, null, lang);
+    return prev.sentences.length ? { chunk: prev, idx: prev.sentences.length - 1 } : null;
+  }
+
   ttsInView(range) {
     const rect = [...(range.getClientRects?.() || [])].find((x) => x.width > 0 && x.height > 0);
     const fr = range.startContainer?.ownerDocument?.defaultView?.frameElement?.getBoundingClientRect();

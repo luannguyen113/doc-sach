@@ -691,6 +691,63 @@ def test_crop(b):
     ctx.close()
 
 
+def test_prev_sentence(ctx):
+    """v1.28.0: ⏮ Câu trước (I6): quy tắc 2 giây, lùi qua trang (PDF) và chương (EPUB)."""
+    pg = open_reader(ctx, 'pdf')
+    pg.evaluate("window.__spoken = []; window.__dur = 100000; R.goTo(2)")
+    pg.wait_for_timeout(700)
+    pg.evaluate("document.querySelector('.rd-tts-btn').click()")
+    pg.wait_for_timeout(400)
+    check('Câu trước: bắt đầu nghe ở đầu trang 2', last_spoken(pg).startswith('sang trang thứ hai'), last_spoken(pg))
+    pg.click('.rd-tts [data-tts="back"]')
+    pg.wait_for_timeout(900)
+    check('Câu trước: ở câu đầu trang thì lật về trang trước, đọc câu trước (bỏ qua nửa câu bị cắt)',
+          pg.evaluate('R.page') == 1 and last_spoken(pg).startswith('Gió thổi'), f"page={pg.evaluate('R.page')} {last_spoken(pg)}")
+    hl = pg.evaluate("CSS.highlights.has('tts') ? [...CSS.highlights.get('tts')][0].toString() : null")
+    check('Câu trước: tô sáng đúng câu sau khi lật về', bool(hl) and hl.startswith('Gió thổi'), repr(hl))
+    n = len(spoken(pg))
+    pg.wait_for_timeout(2300)
+    pg.click('.rd-tts [data-tts="back"]')
+    pg.wait_for_timeout(300)
+    check('Câu trước: đã nghe hơn 2 giây thì đọc lại câu đang đọc', len(spoken(pg)) == n + 1 and last_spoken(pg).startswith('Gió thổi'), last_spoken(pg))
+    pg.click('.rd-tts [data-tts="back"]')
+    pg.wait_for_timeout(300)
+    check('Câu trước: bấm tiếp ngay thì lùi về câu trước', last_spoken(pg).startswith('Cậu bé'), last_spoken(pg))
+    pg.click('.rd-tts [data-tts="fwd"]')
+    pg.wait_for_timeout(300)
+    check('Câu sau: tiến 1 câu', last_spoken(pg).startswith('Gió thổi'), last_spoken(pg))
+    pg.evaluate("R.goTo(1)")
+    pg.wait_for_timeout(900)
+    pg.click('.rd-tts [data-tts="back"]')
+    pg.wait_for_timeout(500)
+    toast_txt = pg.evaluate("document.querySelector('.toast')?.textContent || ''")
+    check('Câu trước: ở câu đầu sách thì báo và đọc tiếp câu đó', 'câu đầu tiên' in toast_txt and last_spoken(pg).startswith('Chương một'), toast_txt + ' | ' + last_spoken(pg))
+    pg.click('.rd-tts [data-tts="play"]')  # tạm dừng
+    pg.evaluate("R.goTo(2)"); pg.wait_for_timeout(900)
+    pg.evaluate("R.tts.chunk = null"); pg.click('.rd-tts [data-tts="play"]'); pg.wait_for_timeout(500)
+    pg.click('.rd-tts [data-tts="play"]')  # tạm dừng ở câu đầu trang 2
+    pg.wait_for_timeout(200)
+    pg.click('.rd-tts [data-tts="back"]')
+    pg.wait_for_timeout(900)
+    check('Câu trước: đang tạm dừng vẫn lùi được qua trang, không tự phát', pg.evaluate('R.page') == 1 and pg.evaluate('R.tts.playing') is False)
+    pg.close()
+
+    pe = open_reader(ctx, 'epub')
+    pe.evaluate("window.__spoken = []; window.__dur = 100000")
+    pe.evaluate("R.view.renderer.nextSection()")
+    pe.wait_for_timeout(900)
+    pe.evaluate("document.querySelector('.rd-tts-btn').click()")
+    pe.wait_for_timeout(500)
+    check('Câu trước EPUB: bắt đầu ở chương 2', last_spoken(pe) == 'Chương 2', last_spoken(pe))
+    pe.click('.rd-tts [data-tts="back"]')
+    pe.wait_for_timeout(1200)
+    check('Câu trước EPUB: ở đầu chương thì về câu cuối chương trước', last_spoken(pe) == 'Có thật không?' and pe.evaluate('R.ttsContents().index') != None, last_spoken(pe))
+    pe.click('.rd-tts [data-tts="back"]')
+    pe.wait_for_timeout(400)
+    check('Câu trước EPUB: lùi tiếp trong chương', last_spoken(pe) == 'Đoạn hai bắt đầu ở đây!', last_spoken(pe))
+    pe.close()
+
+
 def tts_route(route):
     import re as _re
     req = route.request
@@ -844,6 +901,7 @@ with sync_playwright() as p:
     test_pdf(ctx)
     test_cbz(ctx)
     test_epub(ctx)
+    test_prev_sentence(ctx)
     test_resume(ctx)
     test_settings(ctx)
     test_theme(ctx)

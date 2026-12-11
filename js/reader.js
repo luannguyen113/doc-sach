@@ -873,6 +873,21 @@ export class Reader {
     return !this.closed;
   }
 
+  // v1.28.0: ⏮ ở câu đầu trang → lật về trang trước (bỏ qua tối đa 3 trang không có chữ), trả đoạn đọc của trang đó.
+  async ttsRetreat() {
+    for (let guard = 0; guard < 3; guard++) {
+      const first = this.spreadFor(this.page)[0];
+      if (!this.total || first <= 1) return null;
+      if (this.z !== 1) { this.z = 1; this.root.classList.remove('zoomed'); this.applyChrome(); }
+      this.page = this.spreadFor(first - 1)[0];
+      await this.display(true);
+      if (this.closed) return null;
+      const ch = await this.ttsChunk();
+      if (ch?.sentences?.length) return { chunk: ch, idx: ch.sentences.length - 1 };
+    }
+    return null;
+  }
+
   ttsRange(s) {
     const tn = (div) => (div.firstChild && div.firstChild.nodeType === 3 ? div.firstChild : null);
     if (!s.p0 || !s.p1) return null;

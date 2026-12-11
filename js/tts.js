@@ -29,6 +29,7 @@ import { synth as cloudSynth, clipEnd, CloudError } from './cloudtts.js';
 export const RATE_MIN = 0.5;
 export const RATE_MAX = 2;
 export const RATE_STEP = 0.1;
+const REPLAY_MS = 2000; // ⏮ sau chừng này thời gian thì đọc lại câu hiện tại thay vì lùi câu
 const MAX_LEN = 220; // câu dài hơn thì cắt ở dấu phẩy: máy đọc câu quá dài hay bị ngắt giữa chừng
 const END_PUNCT = /[.!?…:;]["”’»)\]]*$/;
 
@@ -265,9 +266,9 @@ export class Listener {
         <button type="button" data-tts="faster" aria-label="Đọc nhanh hơn">+</button>
       </div>
       <div class="rd-tts-row">
-        <button type="button" data-tts="back" aria-label="Lùi 1 câu">${icon('skipback', 20)}</button>
+        <button type="button" data-tts="back" aria-label="Câu trước">${icon('skipback', 20)}</button>
         <button type="button" data-tts="play" class="primary" aria-label="Tạm dừng">${icon('pause', 22)}</button>
-        <button type="button" data-tts="fwd" aria-label="Tiến 1 câu">${icon('skipfwd', 20)}</button>
+        <button type="button" data-tts="fwd" aria-label="Câu sau">${icon('skipfwd', 20)}</button>
         <button type="button" data-tts="rate" class="tnum" aria-label="Tốc độ đọc" aria-expanded="false"></button>
         <button type="button" data-tts="timer" aria-label="Hẹn giờ tắt">${icon('timer', 20)}<span class="tnum"></span></button>
         <button type="button" data-tts="close" aria-label="Tắt nghe sách">${icon('close', 20)}</button>
@@ -509,6 +510,7 @@ export class Listener {
     if (!ttsSupported()) { this.pause(); toast('Trình duyệt này không hỗ trợ đọc to'); return; }
     try { this.r.ttsShow(s); } catch { /* bỏ qua */ }
     this.o.onActivity?.();
+    this.sentAt = Date.now();
     const u = new SpeechSynthesisUtterance(s.speak || s.text);
     u.lang = langTag(ch.lang || 'vi');
     const v = pickVoice(ch.lang || 'vi');
@@ -574,9 +576,10 @@ export class Listener {
     this.setPlaying(false);
   }
 
-  // Lùi/tiến 1 câu (trong phần đang đọc; tiến quá câu cuối thì sang trang sau).
+  // Lùi/tiến 1 câu (tiến quá câu cuối thì sang trang sau; lùi quá câu đầu thì về trang/chương trước — v1.28.0).
   step(d) {
     if (!this.chunk) return;
+    if (d < 0) { this.stepBack(); return; }
     const n = this.chunk.sentences.length;
     this.stopSpeech();
     if (d > 0 && this.idx + 1 >= n) { this.carry = ''; if (this.playing) this.nextChunk(); return; }
@@ -585,6 +588,49 @@ export class Listener {
     if (s?.tail && !this.playing) s.tail = false;
     if (this.playing) this.speakCurrent();
     else if (s) this.r.ttsShow(s);
+  }
+
+  // ⏮: câu đang đọc đã chạy hơn 2 giây thì đọc lại từ đầu câu; vừa sang câu thì lùi về câu trước (như app nghe nhạc).
+  stepBack() {
+    const cur = this.chunk?.sentences?.[this.idx];
+    if (this.playing && cur && this.sentAt && Date.now() - this.sentAt > REPLAY_MS) {
+      this.stopSpeech();
+      this.speakCurrent();
+      return;
+    }
+    if (this.idx > 0) {
+      this.stopSpeech();
+      this.idx -= 1;
+      if (this.playing) this.speakCurrent();
+      else this.r.ttsShow(this.chunk.sentences[this.idx]);
+      return;
+    }
+    this.retreat();
+  }
+
+  // Lùi qua đầu phần đang đọc: trình đọc lật về trang (PDF) hoặc chương (EPUB) trước và trả về đoạn đọc mới.
+  async retreat() {
+    if (!this.r.ttsRetreat || this.busy) return;
+    this.stopSpeech();
+    const tok = ++this.tok;
+    this.busy = true;
+    let res = null;
+    try { res = await this.r.ttsRetreat(this.chunk); } catch { res = null; } finally { this.busy = false; }
+    if (tok !== this.tok || !this.active) return;
+    const n = res?.chunk?.sentences?.length || 0;
+    if (!n) {
+      toast('Đang ở câu đầu tiên của sách');
+      if (this.playing) this.speakCurrent();
+      return;
+    }
+    this.carry = '';
+    this.setChunk(res.chunk);
+    let i = Math.min(Math.max(0, res.idx ?? n - 1), n - 1);
+    // Câu cuối trang bị cắt ngang (đọc liền với đầu trang sau): lùi thêm một câu để không đọc lại câu vừa nghe.
+    if (this.chunk.sentences[i]?.tail) { if (i > 0) i -= 1; else this.chunk.sentences[i].tail = false; }
+    this.idx = i;
+    if (this.playing) this.speakCurrent();
+    else this.r.ttsShow(this.chunk.sentences[i]);
   }
 
   setRate(v, { live = false } = {}) {
@@ -760,6 +806,7 @@ export class Listener {
     const first = c.cur < 0;
     c.cur = i;
     this.idx = i;
+    this.sentAt = Date.now();
     const s = this.chunk?.sentences[i];
     if (s) { try { this.r.ttsShow(s); } catch { /* bỏ qua */ } }
     this.o.onActivity?.();
