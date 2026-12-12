@@ -395,6 +395,25 @@ function openQuoteEditor(articleId, q = {}, { fromShare = false } = {}) {
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
   if (!q.text) text.focus();
+  if (!editing && !q.text) autoPaste(text, a);
+}
+
+// Substack "Share quote" chỉ gửi link, không gửi đoạn chữ. Nếu máy đã cho phép đọc clipboard
+// (đã bấm Dán ít nhất một lần) thì tự điền đoạn vừa Copy, trừ khi đó là link hoặc đoạn đã lưu.
+async function autoPaste(el, a) {
+  try {
+    const p = await navigator.permissions?.query({ name: 'clipboard-read' });
+    if (p?.state !== 'granted') return;
+    const t = (await navigator.clipboard.readText()).trim();
+    if (!t || el.value.trim() || /^https?:\/\/\S+$/.test(t)) return;
+    const same = (x) => String(x || '').trim() === t;
+    if (same(a.note) || same(a.title) || (a.quotes || []).some((x) => same(x.text))) return;
+    el.value = t;
+    const hint = document.createElement('p');
+    hint.className = 'muted xs q-auto';
+    hint.textContent = 'Đã tự điền đoạn vừa Copy — kiểm tra rồi bấm Lưu.';
+    el.closest('.q-field')?.after(hint);
+  } catch { /* trình duyệt không hỗ trợ: dùng nút Dán */ }
 }
 
 async function removeQuote(articleId, quoteId) {

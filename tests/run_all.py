@@ -520,6 +520,15 @@ def test_quotes(ctx):
     pg.fill('#q-text', 'Y hay trong podcast'); pg.click('dialog.sheet button[type=submit]'); pg.wait_for_timeout(400)
     sec = pg.evaluate("import('/js/articles.js').then((m) => m.loadArticles()).then((x) => x['https://open.spotify.com/episode/ep1'].quotes[0].sec)")
     check('Đoạn hay: lưu mốc thời gian của podcast', sec == 754, str(sec))
+    # v1.29.1: Share quote chỉ gửi link → tự điền đoạn vừa Copy khi đã có quyền clipboard
+    ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=BASE)
+    pg.evaluate("navigator.clipboard.writeText('Doan vua copy tren Substack.')")
+    pg.goto(f'{BASE}/index.html?url=' + 'https%3A%2F%2Fopen.substack.com%2Fpub%2Fhoquoctuan%2Fp%2Fai-va-quan-ly%3Fr%3Dx'); pg.wait_for_timeout(1500)
+    check('Đoạn hay (v1.29.1): chia sẻ chỉ có link thì tự điền đoạn vừa Copy', pg.input_value('#q-text') == 'Doan vua copy tren Substack.' and pg.locator('.q-auto').count() == 1)
+    pg.click('dialog.sheet button[type=submit]'); pg.wait_for_timeout(400)
+    pg.goto(f'{BASE}/index.html?url=' + 'https%3A%2F%2Fhoquoctuan.substack.com%2Fp%2Fai-va-quan-ly'); pg.wait_for_timeout(1500)
+    check('Đoạn hay (v1.29.1): đoạn trong clipboard đã lưu thì không điền lại', pg.input_value('#q-text') == '')
+    ctx.clear_permissions()
     pg.close()
 
 
