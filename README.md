@@ -28,6 +28,13 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Thẻ trong tab Ghi chép → Bài viết hiện 3 dòng đầu, chạm để xem hết. Ô tìm kiếm tìm cả trong điều tâm đắc.
 - Đồng bộ cùng bài viết (trường `note`).
 
+## Nhiều đoạn hay cho bài viết & podcast (v1.29.0)
+- Mỗi bài Substack / tập podcast giữ được **nhiều đoạn hay** (`quotes` trong bản ghi bài: `id, text, note, sec, createdAt`), tách khỏi ô **Điều tâm đắc** (`note`, giữ nguyên).
+- **Chia sẻ lại cùng link = thêm đoạn mới**: bài đã có thì mở thẳng hộp **Thêm đoạn hay**; Substack "Share quote" gửi kèm đoạn đã bôi thì app tự điền. Có nút **Dán** (đọc clipboard) cho đoạn đã Copy, và nút **Sửa thông tin bài** để về hộp sửa cũ.
+- Link `open.substack.com/pub/<tên>/p/<bài>` được đổi về `<tên>.substack.com/p/<bài>` để không tạo bản ghi trùng.
+- Podcast: mốc thời gian của đoạn (nhập `12` hoặc `12:30`); link Spotify có `?t=` thì tự điền.
+- Thẻ bài có nút **❝ n đoạn hay** mở danh sách, mỗi đoạn sửa/xoá được (có Hoàn tác); nút **+** thêm đoạn tay. Đoạn hay cũng hiện trong tab **Ghi chép → Highlight** (nhóm theo bài, lọc theo tag của bài). Ô tìm kiếm tìm cả trong đoạn hay.
+
 ## Sách dàn chữ: EPUB, MOBI, PRC, AZW3 (v1.12.0)
 - Chép file vào cùng thư mục thể loại trên Drive như PDF; thẻ sách hiện thêm nhãn định dạng (vd **EPUB**).
 - Chữ tự dàn theo màn hình: màn ngoài Fold 1 cột, màn trong / tablet / laptop 2 cột. Nút **Aa**: cỡ chữ (70–220%), font có chân / không chân, giãn dòng, kiểu đọc **Lật trang** hoặc **Cuộn dọc**. Tuỳ chọn chữ dùng chung cho mọi sách và đồng bộ giữa các máy.

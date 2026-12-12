@@ -2,7 +2,7 @@
 import { netType } from './storage.js';
 import { scheduleSync } from './sync.js';
 import { esc, icon, toast } from './ui.js';
-import { loadArticles, upsertArticle, activeList, tagCounts, extractUrl, cleanUrl, titleFromUrl, normTag, isPodcastUrl, isPodcast, showNames } from './articles.js';
+import { loadArticles, upsertArticle, activeList, tagCounts, extractUrl, cleanUrl, titleFromUrl, normTag, isPodcastUrl, isPodcast, showNames, splitShared, linkTime, parseClock, fmtClock, saveQuote, deleteQuote, restoreQuote, allQuotes } from './articles.js';
 import { spotifyOembed, readPodcastPage } from './podcast.js';
 import { loadHighlights, saveHighlight, deleteHighlight, restoreHighlight, activeHighlights, groupByBook } from './highlights.js';
 import { paperTitle, shrinkImage, readPageText, splitSentences } from './paper.js';
@@ -20,10 +20,10 @@ function readShareParams() {
   history.replaceState(null, '', `${location.pathname}#/articles`);
   S.route = '#/articles';
   if (!raw) { setTimeout(() => toast('Không tìm thấy link trong nội dung được chia sẻ'), 300); return null; }
-  let title = (q.get('title') || '').trim();
-  if (!title) title = (q.get('text') || '').replace(raw, '').trim();
+  // Substack "Share quote": đoạn đã bôi đi kèm link → tách ra làm đoạn hay.
+  let { title, quote } = splitShared({ title: q.get('title'), text: q.get('text'), url: raw });
   if (/^https?:\/\//.test(title)) title = '';
-  return { url: raw, title };
+  return { url: raw, title, quote, sec: linkTime(raw), fromShare: true };
 }
 
 function fmtDate(ts) {
@@ -34,7 +34,8 @@ function filteredArticles() {
   const q = S.artQuery.trim().toLowerCase();
   return activeList(S.articles).filter((a) => (!S.artTag || a.tags.includes(S.artTag))
     && (!S.artKind || (S.artKind === 'podcast') === isPodcast(a))
-    && (!q || a.title.toLowerCase().includes(q) || a.source.toLowerCase().includes(q) || (a.note || '').toLowerCase().includes(q)));
+    && (!q || a.title.toLowerCase().includes(q) || a.source.toLowerCase().includes(q) || (a.note || '').toLowerCase().includes(q)
+      || (a.quotes || []).some((x) => x.text.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q))));
 }
 
 // Đầu màn Ghi chép (mở luôn thẻ <main>), dùng chung cho 2 mục Bài viết | Highlight.
@@ -43,7 +44,7 @@ function notesHead(seg) {
   const allArt = activeList(S.articles);
   const nPod = allArt.filter(isPodcast).length;
   const nArt = allArt.length - nPod;
-  const nHl = activeHighlights(S.highlights).length;
+  const nHl = activeHighlights(S.highlights).length + allQuotes(allArt).length;
   return `
       <header class="top"><div><h1>Ghi chép</h1><span class="muted sm tnum">${nArt} bài đã đọc${nPod ? ` · ${nPod} podcast` : ''} · ${nHl} highlight</span></div></header>
       <main class="main">
@@ -70,7 +71,7 @@ function renderArticles() {
         </section>
         ${all.length ? `
         <section class="art-tools" aria-label="Lọc bài viết">
-          <input id="art-q" type="search" placeholder="Tìm theo tiêu đề, nguồn, điều tâm đắc" value="${esc(S.artQuery)}" autocomplete="off" aria-label="Tìm bài viết">
+          <input id="art-q" type="search" placeholder="Tìm theo tiêu đề, nguồn, điều tâm đắc, đoạn hay" value="${esc(S.artQuery)}" autocomplete="off" aria-label="Tìm bài viết">
           ${all.some(isPodcast) ? `<div class="tagbar" role="group" aria-label="Lọc theo loại">
             ${[['', 'Tất cả', all.length], ['post', 'Bài viết', all.filter((a) => !isPodcast(a)).length], ['podcast', '🎧 Podcast', all.filter(isPodcast).length]]
               .map(([k, l, n]) => `<button type="button" class="tag ${S.artKind === k ? 'on' : ''}" data-action="art-kind" data-kind="${k}" aria-pressed="${S.artKind === k}">${l} <span class="tnum">${n}</span></button>`).join('')}
@@ -102,9 +103,15 @@ function artListHtml() {
         </span>
       </a>
       ${a.note ? `<button type="button" class="art-note" data-action="art-note" aria-expanded="false" aria-label="Điều tâm đắc – chạm để xem hết">${esc(a.note)}</button>` : ''}
+      ${a.quotes?.length ? `
+      <div class="art-quotes">
+        <button type="button" class="art-q-toggle" data-action="art-quotes" aria-expanded="false">❝ <span class="tnum">${a.quotes.length}</span> đoạn hay</button>
+        <div class="art-q-list" hidden>${quoteItemsHtml(a)}</div>
+      </div>` : ''}
       <div class="art-foot">
         <div class="tags">${a.tags.map((t) => `<button type="button" class="tag sm" data-action="art-tag" data-tag="${esc(t)}">${esc(t)}</button>`).join('') || '<span class="muted xs">Chưa có tag</span>'}</div>
         <div class="art-actions">
+          <button type="button" class="icon-btn sm" data-action="q-add" data-id="${esc(a.id)}" aria-label="Thêm đoạn hay">${icon('plus', 18)}</button>
           <button type="button" class="icon-btn sm" data-action="art-edit" data-id="${esc(a.id)}" aria-label="Sửa tiêu đề, tag và điều tâm đắc">${icon('edit', 18)}</button>
           <button type="button" class="icon-btn sm" data-action="art-del" data-id="${esc(a.id)}" aria-label="Xoá bài">${icon('trash', 18)}</button>
         </div>
@@ -112,20 +119,36 @@ function artListHtml() {
     </article>`).join('');
 }
 
+// Danh sách đoạn hay trong thẻ bài: cũ trước (theo thứ tự đọc), mỗi đoạn sửa/xoá được.
+function quoteItemsHtml(a) {
+  return (a.quotes || []).map((q) => `
+          <div class="art-q">
+            <button type="button" class="art-q-body" data-action="q-edit" data-id="${esc(a.id)}" data-q="${esc(q.id)}" aria-label="Sửa đoạn hay">
+              <blockquote class="hl-quote">${esc(q.text)}</blockquote>
+              ${q.note ? `<p class="hl-note">${esc(q.note)}</p>` : ''}
+              <span class="muted xs tnum">${q.sec != null ? `Phút ${fmtClock(q.sec)} · ` : ''}${fmtDate(q.createdAt)}</span>
+            </button>
+            <button type="button" class="icon-btn sm" data-action="q-del" data-id="${esc(a.id)}" data-q="${esc(q.id)}" aria-label="Xoá đoạn hay">${icon('trash', 18)}</button>
+          </div>`).join('');
+}
+
 function addFromInput() {
   const el = app.querySelector('#art-url');
   const raw = extractUrl(el?.value) || el?.value?.trim();
   if (!raw || !cleanUrl(raw)) { toast('Link không hợp lệ'); el?.focus(); return; }
-  openArticleEditor({ url: raw, title: '' });
+  // Dán lại link đã có = thêm đoạn hay mới cho bài đó (giống chia sẻ lại).
+  openArticleEditor({ url: raw, title: '', sec: linkTime(raw), fromShare: true });
 }
 
 // Hộp sửa: tiêu đề + tag (gõ rồi Enter hoặc dấu phẩy để thêm; chạm gợi ý để thêm nhanh).
-function openArticleEditor({ url, title }) {
+// fromShare: mở từ Chia sẻ hoặc ô dán link. Bài đã có thì đi thẳng vào hộp "Thêm đoạn hay" (D2).
+function openArticleEditor({ url, title, quote = '', sec = null, fromShare = false }) {
   if (/^https?:\/\/spotify\.link\//i.test(String(url))) { toast('Link rút gọn spotify.link: mở link trong trình duyệt rồi dán link open.spotify.com'); return; }
   const id = cleanUrl(url);
   if (!id) { toast('Link không hợp lệ'); return; }
   const pod = isPodcastUrl(id);
   const prev = S.articles[id] && !S.articles[id].deleted ? S.articles[id] : null;
+  if (prev && fromShare) { openQuoteEditor(id, { text: quote, sec }, { fromShare: true }); return; }
   // Spotify khi chia sẻ thường gửi kèm câu chào chứ không phải tên tập → bỏ, để tự lấy.
   if (pod && title && /spotify|listen to|nghe tập|check out/i.test(title)) title = '';
   let tags = prev ? [...prev.tags] : [];
@@ -151,6 +174,14 @@ function openArticleEditor({ url, title }) {
       <datalist id="art-show-list">${shows.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <label for="art-min">Số phút</label>
       <input id="art-min" type="number" inputmode="numeric" min="1" max="999" value="${prev?.minutes || ''}">` : ''}
+      ${prev ? '' : `
+      <label for="art-quote">Đoạn hay</label>
+      <div class="q-field">
+        <textarea id="art-quote" rows="4" placeholder="Không bắt buộc: dán đoạn đã bôi. Đoạn sau thì chia sẻ lại cùng link.">${esc(quote)}</textarea>
+        <button type="button" class="btn ghost sm q-paste" data-x="paste" data-target="#art-quote">${icon('copy', 16)} Dán</button>
+      </div>
+      ${pod ? `<label for="art-qsec">Mốc thời gian của đoạn</label>
+      <input id="art-qsec" type="text" inputmode="numeric" placeholder="vd 12:30 (không bắt buộc)" value="${sec != null ? fmtClock(sec) : ''}" autocomplete="off">` : ''}`}
       <label for="art-note">Điều tâm đắc</label>
       <textarea id="art-note" placeholder="Không bắt buộc: ý hay, câu đáng nhớ, việc muốn thử…">${esc(prev?.note || '')}</textarea>
       <label for="art-tag-in">Tag</label>
@@ -188,13 +219,20 @@ function openArticleEditor({ url, title }) {
     if (rm) { tags = tags.filter((t) => t !== rm.dataset.rm); draw(); }
     if (add) { tags.push(add.dataset.add); draw(); tagIn.focus(); }
     if (e.target.closest('[data-x="cancel"]')) dlg.close('cancel');
+    const paste = e.target.closest('[data-x="paste"]');
+    if (paste) pasteInto(dlg.querySelector(paste.dataset.target));
   });
   dlg.querySelector('form').addEventListener('submit', async (e) => {
     e.preventDefault();
     addTyped();
     try {
+      const qText = dlg.querySelector('#art-quote')?.value.trim() || '';
+      const qSecRaw = dlg.querySelector('#art-qsec')?.value || '';
+      const qSec = parseClock(qSecRaw);
+      if (qText && qSecRaw.trim() && qSec == null) { toast('Mốc thời gian chưa đúng, ví dụ 12 hoặc 12:30'); return; }
       const extra = pod ? { show: dlg.querySelector('#art-show').value, minutes: dlg.querySelector('#art-min').value, cover } : {};
       const { existed } = await upsertArticle({ url: id, title: dlg.querySelector('#art-title').value, note: dlg.querySelector('#art-note').value, tags, ...extra });
+      if (qText) await saveQuote(id, { text: qText, sec: qSec });
       S.articles = await loadArticles();
       dlg.close('save');
       toast(existed ? (pod ? 'Đã cập nhật tập' : 'Đã cập nhật bài') : (pod ? 'Đã lưu tập podcast đã nghe' : 'Đã lưu bài đã đọc'));
@@ -257,8 +295,16 @@ function filteredHighlights() {
     && (!q || h.text.toLowerCase().includes(q) || h.note.toLowerCase().includes(q) || (h.bookTitle || '').toLowerCase().includes(q)));
 }
 
+// Đoạn hay của bài viết/podcast hiện cùng tab Highlight; lọc tag theo tag của bài.
+function filteredArtQuotes() {
+  const q = S.hlQuery.trim().toLowerCase();
+  return allQuotes(activeList(S.articles)).filter((x) => (!S.hlTag || x.article.tags.includes(S.hlTag))
+    && (!q || x.text.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q) || x.article.title.toLowerCase().includes(q)));
+}
+
 function renderHighlights() {
-  const all = activeHighlights(S.highlights);
+  const quotes = allQuotes(activeList(S.articles));
+  const all = [...activeHighlights(S.highlights), ...quotes.map((x) => ({ tags: x.article.tags }))];
   const tags = tagCounts(all);
   if (S.hlTag && !tags.some(([t]) => t === S.hlTag)) S.hlTag = '';
   app.innerHTML = `
@@ -266,7 +312,7 @@ function renderHighlights() {
       ${notesHead('hl')}
         ${all.length ? `
         <section class="art-tools" aria-label="Lọc highlight">
-          <input id="hl-q" type="search" placeholder="Tìm trong đoạn trích, ghi chú, tên sách" value="${esc(S.hlQuery)}" autocomplete="off" aria-label="Tìm highlight">
+          <input id="hl-q" type="search" placeholder="Tìm trong đoạn trích, ghi chú, tên sách, tên bài" value="${esc(S.hlQuery)}" autocomplete="off" aria-label="Tìm highlight">
           ${tags.length ? `<div class="tagbar" role="group" aria-label="Lọc theo tag">
             <button type="button" class="tag ${S.hlTag ? '' : 'on'}" data-action="hl-tag" data-tag="" aria-pressed="${!S.hlTag}">Tất cả <span class="tnum">${all.length}</span></button>
             ${tags.map(([t, n]) => `<button type="button" class="tag ${S.hlTag === t ? 'on' : ''}" data-action="hl-tag" data-tag="${esc(t)}" aria-pressed="${S.hlTag === t}">${esc(t)} <span class="tnum">${n}</span></button>`).join('')}
@@ -275,10 +321,108 @@ function renderHighlights() {
         <section class="list" id="hl-list" aria-label="Highlight theo sách">${hlListHtml()}</section>` : `
         <div class="card empty"><p><strong>Chưa có highlight.</strong></p>
           <p class="muted sm">Khi đọc sách chữ: giữ tay lên một từ, kéo hai đầu để chọn cả cụm, rồi bấm <strong>Highlight</strong> hoặc <strong>Ghi chú</strong> trên thanh hiện ra ở dưới. Trên laptop thì kéo chuột để chọn.</p>
-          <p class="muted xs">PDF dạng ảnh scan (truyện tranh, nhiều file kiếm hiệp) không có chữ bên trong nên chưa chọn được.</p></div>`}
+          <p class="muted xs">PDF dạng ảnh scan (truyện tranh, nhiều file kiếm hiệp) không có chữ bên trong nên chưa chọn được.</p>
+          <p class="muted xs">Đoạn hay của bài Substack và podcast cũng hiện ở đây.</p></div>`}
       </main>
       ${nav('art')}
     </div>`;
+}
+
+// Dán từ clipboard (trình duyệt sẽ hỏi quyền lần đầu). Không đọc được thì nhắc giữ tay để dán.
+async function pasteInto(el) {
+  if (!el) return;
+  try {
+    const t = (await navigator.clipboard.readText()).trim();
+    if (!t) { toast('Clipboard đang trống'); return; }
+    el.value = el.value.trim() ? `${el.value.trim()}\n${t}` : t;
+    el.focus();
+  } catch { toast('Không đọc được clipboard: giữ tay vào ô rồi chọn Dán'); el.focus(); }
+}
+
+// Hộp thêm/sửa một đoạn hay của bài viết hoặc tập podcast.
+// q.id có = sửa; không có = thêm. fromShare: mở từ Chia sẻ (có nút sang sửa thông tin bài).
+function openQuoteEditor(articleId, q = {}, { fromShare = false } = {}) {
+  const a = S.articles[articleId];
+  if (!a || a.deleted) return;
+  const pod = isPodcast(a);
+  const editing = Boolean(q.id);
+  const n = a.quotes?.length || 0;
+  document.querySelector('dialog.sheet')?.remove();
+  const dlg = document.createElement('dialog');
+  dlg.className = 'sheet';
+  dlg.setAttribute('aria-label', editing ? 'Sửa đoạn hay' : 'Thêm đoạn hay');
+  dlg.innerHTML = `
+    <form method="dialog" class="sheet-body">
+      <h2 class="sheet-title">${editing ? 'Sửa đoạn hay' : 'Thêm đoạn hay'}</h2>
+      <p class="muted xs">${pod ? '🎧 ' : ''}<strong>${esc(a.title)}</strong> · ${esc(a.source)}${n ? ` · đã có <span class="tnum">${n}</span> đoạn` : ''}</p>
+      <label for="q-text">Đoạn hay</label>
+      <div class="q-field">
+        <textarea id="q-text" rows="6" placeholder="${pod ? 'Ý hay trong tập này' : 'Dán đoạn đã bôi trên Substack'}">${esc(q.text || '')}</textarea>
+        <button type="button" class="btn ghost sm q-paste" data-x="paste">${icon('copy', 16)} Dán</button>
+      </div>
+      ${pod ? `<label for="q-sec">Mốc thời gian</label>
+      <input id="q-sec" type="text" inputmode="numeric" placeholder="vd 12:30 (không bắt buộc)" value="${q.sec != null ? fmtClock(q.sec) : ''}" autocomplete="off">` : ''}
+      <label for="q-note2">Ghi chú</label>
+      <textarea id="q-note2" rows="3" placeholder="Anh nghĩ gì về đoạn này? (không bắt buộc)">${esc(q.note || '')}</textarea>
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn ghost danger rate-del" data-x="del">Xoá</button>` : ''}
+        ${fromShare ? `<button type="button" class="btn ghost rate-del" data-x="info">Sửa thông tin ${pod ? 'tập' : 'bài'}</button>` : ''}
+        <button type="button" class="btn ghost" data-x="cancel">Huỷ</button>
+        <button type="submit" class="btn primary">Lưu</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dlg);
+  const text = dlg.querySelector('#q-text');
+  dlg.addEventListener('click', (e) => {
+    if (e.target.closest('[data-x="cancel"]')) dlg.close('cancel');
+    if (e.target.closest('[data-x="paste"]')) pasteInto(text);
+    if (e.target.closest('[data-x="del"]')) { dlg.close('del'); removeQuote(articleId, q.id); }
+    if (e.target.closest('[data-x="info"]')) { dlg.close('info'); setTimeout(() => openArticleEditor({ url: a.url, title: a.title }), 0); }
+  });
+  dlg.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const secRaw = dlg.querySelector('#q-sec')?.value || '';
+    const sec = parseClock(secRaw);
+    if (secRaw.trim() && sec == null) { toast('Mốc thời gian chưa đúng, ví dụ 12 hoặc 12:30'); return; }
+    try {
+      const rec = await saveQuote(articleId, { id: q.id, text: text.value, note: dlg.querySelector('#q-note2').value, sec });
+      S.articles = await loadArticles();
+      dlg.close('save');
+      toast(editing ? 'Đã sửa đoạn hay' : `Đã thêm đoạn hay (${rec.quotes.length} đoạn)`);
+      rerenderNotes(articleId);
+    } catch (err) { toast(err.message); text.focus(); }
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+  if (!q.text) text.focus();
+}
+
+async function removeQuote(articleId, quoteId) {
+  const before = await deleteQuote(articleId, quoteId);
+  S.articles = await loadArticles();
+  rerenderNotes(articleId);
+  if (before) {
+    toast('Đã xoá đoạn hay', { label: 'Hoàn tác', fn: async () => { await restoreQuote(articleId, before); S.articles = await loadArticles(); rerenderNotes(articleId); } });
+  }
+}
+
+// Vẽ lại màn đang mở; ở Bài viết thì mở sẵn danh sách đoạn hay của bài vừa sửa.
+function rerenderNotes(articleId) {
+  const r = S.route || '';
+  if (r.startsWith('#/hl')) { renderHighlights(); return; }
+  if (!r.startsWith('#/articles')) { location.hash = '#/articles'; return; }
+  renderArticles();
+  const btn = [...app.querySelectorAll('[data-action="q-add"]')].find((b) => b.dataset.id === articleId);
+  const card = btn?.closest('.card.art');
+  const tog = card?.querySelector('[data-action="art-quotes"]');
+  if (tog) toggleQuotes(tog, true);
+}
+
+function toggleQuotes(btn, open) {
+  const list = btn.parentElement.querySelector('.art-q-list');
+  const on = open ?? btn.getAttribute('aria-expanded') !== 'true';
+  btn.setAttribute('aria-expanded', String(on));
+  if (list) list.hidden = !on;
 }
 
 // Thẻ một highlight. inList: đang ở Ghi chép (bấm = mở sách); ngoài ra (trang sách giấy) bấm = sửa.
@@ -304,13 +448,47 @@ function hlCardHtml(h, inList) {
 }
 
 function hlListHtml() {
-  const groups = groupByBook(filteredHighlights());
+  // Gộp nhóm sách và nhóm bài viết/podcast, nhóm có đoạn mới nhất đứng trước.
+  const books = groupByBook(filteredHighlights()).map((g) => ({ ...g, latest: Math.max(...g.items.map((h) => h.createdAt || 0)) }));
+  const am = new Map();
+  for (const x of filteredArtQuotes()) {
+    if (!am.has(x.article.id)) am.set(x.article.id, { article: x.article, items: [], latest: 0 });
+    const g = am.get(x.article.id);
+    g.items.push(x);
+    g.latest = Math.max(g.latest, x.createdAt || 0);
+  }
+  const groups = [...books, ...am.values()].sort((a, b) => b.latest - a.latest);
   if (!groups.length) return '<p class="muted sm">Không có highlight nào khớp.</p>';
-  return groups.map((g) => `
+  return groups.map((g) => (g.article ? artQuoteGroupHtml(g) : `
     <section class="hl-group" aria-label="${esc(g.title)}">
       <div class="hl-group-head"><strong>${esc(g.title)}</strong><span class="muted xs tnum">${g.items.length} highlight</span></div>
       ${g.items.map((h) => hlCardHtml(h, true)).join('')}
-    </section>`).join('');
+    </section>`)).join('');
+}
+
+function artQuoteGroupHtml(g) {
+  const a = g.article;
+  const pod = isPodcast(a);
+  const items = [...g.items].sort((x, y) => x.createdAt - y.createdAt);
+  return `
+    <section class="hl-group" aria-label="${esc(a.title)}">
+      <div class="hl-group-head"><a class="t-link" href="${esc(a.url)}" target="_blank" rel="noopener"><strong>${esc(a.title)}</strong></a><span class="muted xs tnum">${items.length} đoạn hay</span></div>
+      ${items.map((q) => `
+      <article class="card hl">
+        <button type="button" class="hl-open" data-action="q-edit" data-id="${esc(a.id)}" data-q="${esc(q.id)}" aria-label="Sửa đoạn hay">
+          <blockquote class="hl-quote">${esc(q.text)}</blockquote>
+          ${q.note ? `<p class="hl-note">${esc(q.note)}</p>` : ''}
+          <span class="muted xs tnum"><span class="pill">${pod ? '🎧 ' : ''}${esc(a.source)}</span> ${q.sec != null ? `Phút ${fmtClock(q.sec)} · ` : ''}${fmtDate(q.createdAt)}</span>
+        </button>
+        <div class="art-foot">
+          <div class="tags">${a.tags.map((t) => `<button type="button" class="tag sm" data-action="hl-tag" data-tag="${esc(t)}">${esc(t)}</button>`).join('') || '<span class="muted xs">Chưa có tag</span>'}</div>
+          <div class="art-actions">
+            <button type="button" class="icon-btn sm" data-action="q-edit" data-id="${esc(a.id)}" data-q="${esc(q.id)}" aria-label="Sửa đoạn hay">${icon('edit', 18)}</button>
+            <button type="button" class="icon-btn sm" data-action="q-del" data-id="${esc(a.id)}" data-q="${esc(q.id)}" aria-label="Xoá đoạn hay">${icon('trash', 18)}</button>
+          </div>
+        </div>
+      </article>`).join('')}
+    </section>`;
 }
 
 function openHighlightFromList(id) {
@@ -639,4 +817,4 @@ function openQuoteBatch(bookId, files) {
   dlg.showModal();
 }
 
-export { readShareParams, fmtDate, filteredArticles, notesHead, renderArticles, artListHtml, addFromInput, openArticleEditor, fillPodcast, filteredHighlights, renderHighlights, hlCardHtml, hlListHtml, openHighlightFromList, removeHighlight, onReaderSelection, openHighlightEditor, openQuoteBatch };
+export { openQuoteEditor, removeQuote, toggleQuotes, readShareParams, fmtDate, filteredArticles, notesHead, renderArticles, artListHtml, addFromInput, openArticleEditor, fillPodcast, filteredHighlights, renderHighlights, hlCardHtml, hlListHtml, openHighlightFromList, removeHighlight, onReaderSelection, openHighlightEditor, openQuoteBatch };

@@ -376,6 +376,18 @@ dialog.sheet { overflow-x: hidden; }
 .pod-head .url-line { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 #art-note { min-height: 120px; }
 
+/* Nhiều đoạn hay cho bài viết / podcast (v1.29.0) */
+.art-quotes { display: flex; flex-direction: column; gap: 8px; }
+.art-q-toggle { align-self: flex-start; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.art-q-toggle[aria-expanded="true"] { border-color: currentColor; }
+.art-q-list { display: flex; flex-direction: column; gap: 10px; }
+.art-q { display: flex; align-items: flex-start; gap: 4px; }
+.art-q-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.q-field { position: relative; }
+.q-field textarea { width: 100%; padding-bottom: 44px; }
+.q-paste { position: absolute; right: 6px; bottom: 6px; min-height: 36px; }
+.hl-group-head .t-link { color: inherit; text-decoration: none; min-width: 0; }
+
 /* ---------- Sách dàn chữ (EPUB, MOBI, PRC, AZW3) ---------- */
 .rd.eb .rd-stage { overflow: hidden; display: block; touch-action: auto; background: var(--bg); }
 .eb-view { display: block; width: 100%; height: 100%; }

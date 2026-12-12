@@ -17,7 +17,7 @@ import { FONTS, fontPref, setFont } from './fonts.js';
 import { synth as cloudSynth, listVoices, monthKey } from './cloudtts.js';
 import { bar, renderLibrary, level, normShelfOrder, openShelfSort, libView } from './app-library.js';
 import { bookById, info, runPolicy, onDownloadsChanged, onNet } from './app-model.js';
-import { readShareParams, renderArticles, artListHtml, addFromInput, openArticleEditor, renderHighlights, hlListHtml, openHighlightFromList, removeHighlight, openHighlightEditor, openQuoteBatch } from './app-notes.js';
+import { openQuoteEditor, removeQuote, toggleQuotes, readShareParams, renderArticles, artListHtml, addFromInput, openArticleEditor, renderHighlights, hlListHtml, openHighlightFromList, removeHighlight, openHighlightEditor, openQuoteBatch } from './app-notes.js';
 import { openBook, cleanCovers, closeReader } from './app-open.js';
 import { uploadPendingCovers, renderPaperDetail, recomputePaper, openPaperEditor, openLogDialog } from './app-paper.js';
 import { pdfTarget, paperTarget, openRatingDialog } from './app-ratings.js';
@@ -327,6 +327,10 @@ async function onClick(e) {
     if (p) openPaperEditor(null, { title: p.title, series: p.series, volume: (p.volume || 0) + 1, author: p.author, translator: p.translator, publisher: p.publisher, genre: p.genre, totalPages: p.totalPages });
     return;
   }
+  if (a === 'art-quotes') return toggleQuotes(el);
+  if (a === 'q-add') return openQuoteEditor(id, {});
+  if (a === 'q-edit') { const q = S.articles[id]?.quotes?.find((x) => x.id === el.dataset.q); if (q) openQuoteEditor(id, q); return; }
+  if (a === 'q-del') return removeQuote(id, el.dataset.q);
   if (a === 'art-note') { el.setAttribute('aria-expanded', String(el.getAttribute('aria-expanded') !== 'true')); return; }
   if (a === 'paper-log') return openLogDialog(id);
   if (a === 'rate') {

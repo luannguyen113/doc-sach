@@ -454,6 +454,74 @@ def test_library(ctx):
     pg.evaluate("location.hash = '#/read/b1'"); pg.wait_for_timeout(2500)
     check('Nạp lười: mở sách PDF từ thư viện thì tải bộ đọc và hiện trang', any('pdf.min.mjs' in u for u in loaded) and pg.evaluate("document.querySelectorAll('.rd-pg canvas').length") >= 1)
     pg.close()
+def test_quotes(ctx):
+    """v1.29.0: nhiều đoạn hay cho cùng một bài Substack / tập podcast."""
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'quotes: {e}'))
+    pg.goto(f'{BASE}/index.html#/articles'); pg.wait_for_timeout(1200)
+    u = pg.evaluate("""import('/js/articles.js').then((m) => ({
+      open: m.cleanUrl('https://open.substack.com/pub/hoquoctuan/p/ai-va-quan-ly?r=abc&utm_medium=android'),
+      plain: m.cleanUrl('https://hoquoctuan.substack.com/p/ai-va-quan-ly'),
+      q1: m.splitShared({ text: '“In many companies, AI is helping reduce the need for layers.” https://x.substack.com/p/a', url: 'https://x.substack.com/p/a' }),
+      q2: m.splitShared({ title: 'AI và quản lý', text: 'https://x.substack.com/p/a', url: 'https://x.substack.com/p/a' }),
+      q3: m.splitShared({ title: 'AI và quản lý', text: 'In many companies, AI is helping reduce layers https://x.substack.com/p/a' }),
+      t1: m.linkTime('https://open.spotify.com/episode/abc?si=1&t=95'), t2: m.linkTime('https://open.spotify.com/episode/abc?t=1m35s'),
+      c1: m.parseClock('12'), c2: m.parseClock('12:30'), c3: m.parseClock('1:02:03'), c4: m.parseClock('abc'), f: m.fmtClock(750) }))""")
+    check('Đoạn hay: link open.substack.com/pub trùng với link thường', u['open'] == u['plain'] == 'https://hoquoctuan.substack.com/p/ai-va-quan-ly', str(u))
+    check('Đoạn hay: tách đoạn trích khi Share quote', u['q1']['quote'].startswith('In many companies') and not u['q1']['quote'].endswith('”') and u['q3']['quote'] and u['q3']['title'] == 'AI và quản lý', str(u))
+    check('Đoạn hay: chia sẻ cả bài thì không có đoạn trích', u['q2'] == {'title': 'AI và quản lý', 'quote': ''}, str(u['q2']))
+    check('Đoạn hay: mốc giờ Spotify và ô mốc thời gian', u['t1'] == 95 and u['t2'] == 95 and u['c1'] == 720 and u['c2'] == 750 and u['c3'] == 3723 and u['c4'] is None and u['f'] == '12:30', str(u))
+
+    # Lần chia sẻ đầu: bài mới, đoạn trích điền sẵn vào ô Đoạn hay
+    share = 'title=AI%20v%C3%A0%20qu%E1%BA%A3n%20l%C3%BD&text=%E2%80%9CDoan%20mot%20rat%20hay%20ve%20quan%20ly%20va%20AI.%E2%80%9D%20https%3A%2F%2Fopen.substack.com%2Fpub%2Fhoquoctuan%2Fp%2Fai-va-quan-ly%3Fr%3Dx'
+    pg.goto(f'{BASE}/index.html?{share}'); pg.wait_for_timeout(1500)
+    check('Đoạn hay: chia sẻ lần đầu mở hộp lưu bài, có sẵn đoạn trích', pg.input_value('#art-title') == 'AI và quản lý' and pg.input_value('#art-quote') == 'Doan mot rat hay ve quan ly va AI.')
+    pg.click('dialog.sheet button[type=submit]'); pg.wait_for_timeout(500)
+    # Lần chia sẻ thứ hai cùng bài (link dạng khác): mở thẳng hộp Thêm đoạn hay
+    share2 = 'text=%E2%80%9CDoan%20thu%20hai%20cung%20bai%20nay%20nhung%20o%20cho%20khac.%E2%80%9D%20https%3A%2F%2Fhoquoctuan.substack.com%2Fp%2Fai-va-quan-ly'
+    pg.goto(f'{BASE}/index.html?{share2}'); pg.wait_for_timeout(1500)
+    title = pg.text_content('dialog.sheet .sheet-title')
+    check('Đoạn hay (D2): chia sẻ lại cùng bài thì mở hộp Thêm đoạn hay', title == 'Thêm đoạn hay' and pg.input_value('#q-text').startswith('Doan thu hai'), str(title))
+    pg.fill('#q-note2', 'ghi chu doan 2')
+    pg.click('dialog.sheet button[type=submit]'); pg.wait_for_timeout(500)
+    a = pg.evaluate("import('/js/articles.js').then((m) => m.loadArticles()).then((x) => Object.values(x))")
+    check('Đoạn hay (D1/D5): một bản ghi, 2 đoạn, điều tâm đắc không bị đụng', len(a) == 1 and len(a[0].get('quotes', [])) == 2 and a[0]['quotes'][1].get('note') == 'ghi chu doan 2' and 'note' not in a[0], json.dumps(a, ensure_ascii=False)[:300])
+    # Thẻ bài: nút "2 đoạn hay" mở danh sách (D3)
+    pg.goto(f'{BASE}/index.html#/articles'); pg.reload(); pg.wait_for_timeout(1200)
+    tog = pg.text_content('[data-action="art-quotes"]') or ''
+    pg.click('[data-action="art-quotes"]')
+    check('Đoạn hay (D3): thẻ bài hiện số đoạn, chạm mở danh sách', '2' in tog and pg.evaluate("document.querySelectorAll('.art-q-list:not([hidden]) .art-q').length") == 2, tog)
+    pg.fill('#art-q', 'thu hai'); pg.wait_for_timeout(200)
+    check('Đoạn hay: ô tìm kiếm tìm cả trong đoạn hay', pg.evaluate("document.querySelectorAll('#art-list .card.art').length") == 1)
+    pg.fill('#art-q', ''); pg.wait_for_timeout(200)
+    pg.click('[data-action="art-quotes"]')
+    # Xoá một đoạn rồi Hoàn tác
+    pg.locator('.art-q [data-action="q-del"]').first.click(); pg.wait_for_timeout(400)
+    n1 = pg.evaluate("import('/js/articles.js').then((m) => m.loadArticles()).then((x) => Object.values(x)[0].quotes.length)")
+    pg.click('.toast button'); pg.wait_for_timeout(400)
+    after = pg.evaluate("import('/js/articles.js').then((m) => m.loadArticles()).then((x) => Object.values(x)[0].quotes.map((q) => q.text.slice(0, 9)))")
+    check('Đoạn hay (D3): xoá một đoạn và Hoàn tác đúng thứ tự', n1 == 1 and after == ['Doan mot ', 'Doan thu '], str(after))
+    # Sửa thông tin bài không làm mất đoạn hay
+    pg.click('[data-action="art-edit"]'); pg.wait_for_timeout(300)
+    check('Đoạn hay: hộp sửa bài không có ô Đoạn hay', pg.locator('#art-quote').count() == 0)
+    pg.fill('#art-note', 'tam dac chung'); pg.click('dialog.sheet button[type=submit]'); pg.wait_for_timeout(400)
+    a = pg.evaluate("import('/js/articles.js').then((m) => m.loadArticles()).then((x) => Object.values(x)[0])")
+    check('Đoạn hay: sửa điều tâm đắc vẫn giữ đủ đoạn hay', a.get('note') == 'tam dac chung' and len(a.get('quotes', [])) == 2)
+    # Tab Highlight hiện đoạn hay (D4)
+    pg.goto(f'{BASE}/index.html#/hl'); pg.wait_for_timeout(800)
+    check('Đoạn hay (D4): tab Highlight có nhóm bài kèm 2 đoạn', pg.evaluate("document.querySelectorAll('#hl-list .hl-group .card.hl').length") == 2 and 'AI và quản lý' in (pg.text_content('#hl-list') or ''))
+    pg.locator('#hl-list [data-action="q-edit"]').first.click(); pg.wait_for_timeout(300)
+    check('Đoạn hay: chạm trong tab Highlight mở hộp sửa', pg.text_content('dialog.sheet .sheet-title') == 'Sửa đoạn hay')
+    pg.click('dialog.sheet [data-x="cancel"]')
+    # Podcast: mốc thời gian lấy từ link chia sẻ
+    pg.evaluate("""import('/js/articles.js').then((m) => m.upsertArticle({ url: 'https://open.spotify.com/episode/ep1', title: 'Tap 1', show: 'Show', minutes: 30, tags: [] }))""")
+    pg.goto(f'{BASE}/index.html?url=' + 'https%3A%2F%2Fopen.spotify.com%2Fepisode%2Fep1%3Fsi%3Dz%26t%3D754'); pg.wait_for_timeout(1500)
+    check('Đoạn hay: podcast chia sẻ lại có mốc giờ thì điền sẵn', pg.text_content('dialog.sheet .sheet-title') == 'Thêm đoạn hay' and pg.input_value('#q-sec') == '12:34')
+    pg.fill('#q-text', 'Y hay trong podcast'); pg.click('dialog.sheet button[type=submit]'); pg.wait_for_timeout(400)
+    sec = pg.evaluate("import('/js/articles.js').then((m) => m.loadArticles()).then((x) => x['https://open.spotify.com/episode/ep1'].quotes[0].sec)")
+    check('Đoạn hay: lưu mốc thời gian của podcast', sec == 754, str(sec))
+    pg.close()
+
 
 def test_ui_v119(ctx):
     """v1.19.0: màu chủ đạo, font chữ chung, ly tiến độ (bộ truyện tính cả bộ), ống streak, 7 ống ở Thống kê, tai nghe gợn sóng."""
@@ -906,6 +974,7 @@ with sync_playwright() as p:
     test_settings(ctx)
     test_theme(ctx)
     test_library(ctx)
+    test_quotes(ctx)
     test_ui_v119(ctx)
     ctx.close()
     test_groups(b)
