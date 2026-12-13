@@ -8,7 +8,7 @@ export class AuthError extends Error {
   constructor() { super('Cần đăng nhập lại Google'); this.name = 'AuthError'; }
 }
 
-async function authFetch(url, opts = {}) {
+export async function authFetch(url, opts = {}) {
   const token = await getToken();
   if (!token) throw new AuthError();
   const res = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } });
@@ -16,7 +16,7 @@ async function authFetch(url, opts = {}) {
     await clearToken();
     throw new AuthError();
   }
-  if (!res.ok) throw new Error(`Drive trả lỗi ${res.status}`);
+  if (!res.ok) { const e = new Error(`Drive trả lỗi ${res.status}`); e.status = res.status; throw e; }
   return res;
 }
 

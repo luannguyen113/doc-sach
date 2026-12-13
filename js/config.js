@@ -1,9 +1,16 @@
 export const CONFIG = {
-  version: '1.29.1',
+  version: '1.30.0',
   clientId: '878030336042-18q2nhn7ihp8i42galb3gljgtf45uib4.apps.googleusercontent.com',
+  // Quyền bắt buộc để app chạy: đọc sách trên Drive + file ẩn đồng bộ.
+  requiredScopes: [
+    'https://www.googleapis.com/auth/drive.readonly',
+    'https://www.googleapis.com/auth/drive.appdata',
+  ].join(' '),
+  // Xin thêm drive.file (chỉ chạm file do app tạo) để ghi "Nhật ký đọc" cho Claude Duet (v1.30.0); không cấp vẫn dùng app được.
   scopes: [
     'https://www.googleapis.com/auth/drive.readonly',
     'https://www.googleapis.com/auth/drive.appdata',
+    'https://www.googleapis.com/auth/drive.file',
   ].join(' '),
   defaultRootFolder: 'Đọc sách',
   // Phiên đọc: không thao tác quá 2 phút thì dừng; phiên dưới 1 phút không tính.

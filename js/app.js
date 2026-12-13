@@ -21,8 +21,9 @@ import { openQuoteEditor, removeQuote, toggleQuotes, readShareParams, renderArti
 import { openBook, cleanCovers, closeReader } from './app-open.js';
 import { uploadPendingCovers, renderPaperDetail, recomputePaper, openPaperEditor, openLogDialog } from './app-paper.js';
 import { pdfTarget, paperTarget, openRatingDialog } from './app-ratings.js';
-import { renderStats, refreshUiSummary, renderSettings, fillCloudSettings, saveSettings, cloudConfig, addCloudUsage } from './app-settings.js';
+import { renderStats, refreshUiSummary, renderSettings, fillCloudSettings, fillReadlog, saveSettings, cloudConfig, addCloudUsage } from './app-settings.js';
 import { app, S } from './app-state.js';
+import { scheduleExport, exportLog, currentLog, setAuto, ScopeError } from './readlog.js';
 
 // ---------------- Khởi động ----------------
 async function boot() {
@@ -69,6 +70,7 @@ async function boot() {
 
   onDownloads(onDownloadsChanged);
   onSynced(reloadFromDb);
+  onSynced(() => scheduleExport());
   onNetChange(onNet);
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
@@ -490,6 +492,25 @@ async function onClick(e) {
     try { const ok = await syncNow(); toast(ok ? 'Đã đồng bộ' : 'Chưa đồng bộ được (offline hoặc chưa đăng nhập)'); } catch (err) { handleErr(err); toast('Đồng bộ lỗi'); }
     return renderSettings();
   }
+  // Nhật ký đọc cho Claude Duet (v1.30.0)
+  if (a === 'readlog-now') {
+    try {
+      const r = await exportLog({ force: true });
+      toast(r.written ? 'Đã ghi nhật ký lên Drive' : 'Nhật ký không có gì mới');
+    } catch (err) {
+      toast(err instanceof ScopeError ? 'Cần cấp thêm quyền ghi file nhật ký: bấm “Cấp quyền”' : 'Chưa ghi được nhật ký (kiểm tra mạng / đăng nhập)');
+    }
+    return fillReadlog();
+  }
+  if (a === 'readlog-copy') {
+    try { await navigator.clipboard.writeText(await currentLog()); toast('Đã copy nhật ký, dán vào Claude Duet'); } catch { toast('Máy không cho copy, dùng file trên Drive'); }
+    return;
+  }
+  if (a === 'readlog-grant') {
+    await signIn();
+    try { await exportLog({ force: true }); toast('Đã ghi nhật ký lên Drive'); } catch { /* trạng thái hiện ở Cài đặt */ }
+    return fillReadlog();
+  }
   if (a === 'signout') {
     await auth.signOut();
     S.needAuth = false;
@@ -528,6 +549,12 @@ async function onChange(e) {
     const files = [...(qp.files || [])];
     qp.value = '';
     if (files.length) openQuoteBatch(qp.dataset.quotePhotos, files);
+    return;
+  }
+  if (e.target.matches?.('[data-action="readlog-auto"]')) {
+    await setAuto(e.target.checked);
+    toast(e.target.checked ? 'Đã bật tự ghi nhật ký' : 'Đã tắt tự ghi nhật ký');
+    if (e.target.checked) scheduleExport(500);
     return;
   }
   const el = e.target.closest('[data-setting]');

@@ -35,6 +35,14 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Podcast: mốc thời gian của đoạn (nhập `12` hoặc `12:30`); link Spotify có `?t=` thì tự điền.
 - Thẻ bài có nút **❝ n đoạn hay** mở danh sách, mỗi đoạn sửa/xoá được (có Hoàn tác); nút **+** thêm đoạn tay. Đoạn hay cũng hiện trong tab **Ghi chép → Highlight** (nhóm theo bài, lọc theo tag của bài). Ô tìm kiếm tìm cả trong đoạn hay.
 
+## Nhật ký đọc cho Claude Duet (v1.30.0)
+- App tự ghi file **`Nhật ký đọc/nhat-ky-doc.md`** trên Google Drive (file thấy được) sau mỗi lần đồng bộ có thay đổi; Claude Duet đọc file này mỗi sáng để gợi ý bài Substack sát gu hơn.
+- Nội dung: (1) hồ sơ gu đọc 30 ngày (số bài, đoạn hay, tag/nguồn nổi bật, bài nhiều đoạn hay nhất); (2) bài đọc 14 ngày kèm điều tâm đắc và toàn văn đoạn hay (podcast có mốc thời gian); (3) toàn bộ link đã đọc để Duet không gợi ý lại. Chỉ có bài viết và podcast, không có sách.
+- Chỉ ghi khi nội dung đổi (bỏ qua dòng giờ cập nhật). Mọi máy ghi chung một file (tìm theo `appProperties.docsach = readlog`); file bị xoá trên Drive thì app tạo lại.
+- Quyền: thêm `drive.file` (chỉ chạm file do app tạo). Không bắt buộc: chưa cấp thì app vẫn chạy, Cài đặt hiện nút **Cấp quyền**.
+- **Cài đặt → Nhật ký đọc cho Claude Duet**: công tắc tự ghi (mặc định bật, đồng bộ giữa các máy), **Ghi ngay**, **Copy nhật ký** (dán tay khi chưa ghi được), **Mở file trên Drive**.
+- Mã: `js/readlog.js` (`buildLog` thuần, kiểm thử được).
+
 ## Sách dàn chữ: EPUB, MOBI, PRC, AZW3 (v1.12.0)
 - Chép file vào cùng thư mục thể loại trên Drive như PDF; thẻ sách hiện thêm nhãn định dạng (vd **EPUB**).
 - Chữ tự dàn theo màn hình: màn ngoài Fold 1 cột, màn trong / tablet / laptop 2 cột. Nút **Aa**: cỡ chữ (70–220%), font có chân / không chân, giãn dòng, kiểu đọc **Lật trang** hoặc **Cuộn dọc**. Tuỳ chọn chữ dùng chung cho mọi sách và đồng bộ giữa các máy.

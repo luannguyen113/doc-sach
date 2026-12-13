@@ -65,7 +65,7 @@ export async function handleRedirect() {
   if (!saved || saved.state !== p.get('state')) return { ok: false, message: 'Đăng nhập không thành công (phiên không khớp), bấm đăng nhập lại' };
   if (p.get('error')) return { ok: false, message: p.get('error') === 'access_denied' ? 'Đã huỷ đăng nhập' : `Đăng nhập không thành công (${p.get('error')})` };
   const granted = (p.get('scope') || '').split(' ');
-  if (!CONFIG.scopes.split(' ').every((s) => granted.includes(s))) return { ok: false, message: 'Cần cấp đủ 2 quyền Google Drive để app hoạt động' };
+  if (!CONFIG.requiredScopes.split(' ').every((s) => granted.includes(s))) return { ok: false, message: 'Cần cấp đủ 2 quyền Google Drive để app hoạt động' };
   await db.set('kv', 'token', {
     accessToken: p.get('access_token'),
     expiresAt: Date.now() + (Number(p.get('expires_in')) || 3600) * 1000,
@@ -88,7 +88,7 @@ export async function signIn() {
     }
     tokenClient.callback = async (resp) => {
       if (resp.error) return reject(new Error(resp.error));
-      if (!google.accounts.oauth2.hasGrantedAllScopes(resp, ...CONFIG.scopes.split(' '))) {
+      if (!google.accounts.oauth2.hasGrantedAllScopes(resp, ...CONFIG.requiredScopes.split(' '))) {
         return reject(new Error('Cần cấp đủ 2 quyền Google Drive để app hoạt động'));
       }
       await db.set('kv', 'token', {

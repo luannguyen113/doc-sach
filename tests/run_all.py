@@ -970,6 +970,109 @@ def test_sync(b):
     ctx.close()
 
 
+def test_readlog(b):
+    """v1.30.0: nhật ký đọc cho Claude Duet — nội dung Markdown và ghi lên Drive (Drive giả)."""
+    ctx = b.new_context()
+    ctx.route('**/js/auth.js', lambda r: r.fulfill(status=200, content_type='text/javascript',
+              body="export async function getToken() { return 'test-token'; }\nexport async function clearToken() {}\n"))
+    D = {'files': {}, 'posts': 0, 'patches': 0, 'deny': False, 'seq': 0}
+
+    def drive(route):
+        req = route.request
+        if D['deny'] and req.method in ('POST', 'PATCH'):
+            return route.fulfill(status=403, body='{}')
+        url = req.url
+        if req.method == 'GET' and '/drive/v3/files' in url:
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(url).query).get('q', [''])[0]
+            tag = 'readlog-folder' if "'readlog-folder'" in q else 'readlog'
+            hit = [{'id': k, 'webViewLink': f'https://drive/{k}'} for k, v in D['files'].items() if v['tag'] == tag]
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps({'files': hit}))
+        if req.method == 'POST':
+            D['posts'] += 1; D['seq'] += 1
+            fid = f'f{D["seq"]}'
+            body = req.post_data or ''
+            if '/upload/' in url:
+                parent = body.split('"parents":["')[1].split('"')[0]
+                D['files'][fid] = {'tag': 'readlog', 'parent': parent, 'content': body.split('charset=UTF-8\r\n\r\n')[-1].rsplit('\r\n--', 1)[0]}
+            else:
+                D['files'][fid] = {'tag': 'readlog-folder', 'name': json.loads(body)['name']}
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps({'id': fid, 'webViewLink': f'https://drive/{fid}'}))
+        if req.method == 'PATCH':
+            D['patches'] += 1
+            fid = url.split('/files/')[1].split('?')[0]
+            if fid not in D['files']:
+                return route.fulfill(status=404, body='{}')
+            D['files'][fid]['content'] = req.post_data
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps({'id': fid, 'webViewLink': f'https://drive/{fid}'}))
+        route.fulfill(status=404, body='{}')
+    ctx.route('https://www.googleapis.com/**', drive)
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'readlog: {e}'))
+    pg.goto(f'{BASE}/tests/sync.html')
+    pg.wait_for_function('window.ready === true', timeout=10000)
+    now = pg.evaluate('Date.now()')
+    day = 86400000
+    pg.evaluate("""([now, day]) => db.set('kv', 'articles', {
+      'https://a.substack.com/p/moi': { id: 'https://a.substack.com/p/moi', url: 'https://a.substack.com/p/moi', title: 'Bai moi ve AI', source: 'a', tags: ['ai', 'quan-tri'], readAt: now - day, updatedAt: now - day, note: 'Tam dac\\nhai dong',
+        quotes: [{ id: 'q1', text: 'Doan hay so mot', createdAt: now - day, note: 'ghi chu q1' }, { id: 'q2', text: 'Doan hay so hai', createdAt: now - day }] },
+      'https://b.substack.com/p/cu': { id: 'https://b.substack.com/p/cu', url: 'https://b.substack.com/p/cu', title: 'Bai cu', source: 'b', tags: ['ai'], readAt: now - 40 * day, updatedAt: 1 },
+      'https://c.substack.com/p/xoa': { id: 'https://c.substack.com/p/xoa', deleted: true, updatedAt: 2 },
+      'https://open.spotify.com/episode/e1': { id: 'https://open.spotify.com/episode/e1', url: 'https://open.spotify.com/episode/e1', kind: 'podcast', title: 'Tap podcast', source: 'Show X', tags: [], readAt: now - 2 * day, updatedAt: 3, minutes: 45,
+        quotes: [{ id: 'q3', text: 'Y podcast', sec: 754, createdAt: now - 2 * day }] },
+    })""", [now, day])
+    md = pg.evaluate("([now]) => Promise.all([import('/js/readlog.js'), db.get('kv', 'articles')]).then(([m, a]) => m.buildLog(a, now))", [now])
+    sec1 = md.split('## 1.')[1].split('## 2.')[0]
+    sec2 = md.split('## 2.')[1].split('## 3.')[0]
+    sec3 = md.split('## 3.')[1]
+    check('Nhật ký: có đủ 3 mục và giờ cập nhật', 'Cập nhật: 20' in md and '(giờ Việt Nam)' in md and '## 1.' in md and '## 2.' in md and '## 3.' in md)
+    check('Nhật ký: hồ sơ 30 ngày đếm đúng bài, đoạn hay, tag, nguồn', 'Đã đọc/nghe: 2 (Substack 1, web 0, podcast 1) · đoạn hay đã lưu: 3' in sec1 and 'ai (1 bài, 2 đoạn hay)' in sec1 and 'Show X (podcast)' in sec1)
+    check('Nhật ký: bài 14 ngày kèm đoạn hay, ghi chú, điều tâm đắc gộp một dòng', '> Doan hay so mot' in sec2 and '— ghi chú: ghi chu q1' in sec2 and 'Điều tâm đắc: Tam dac hai dong' in sec2 and 'Bai cu' not in sec2)
+    check('Nhật ký: podcast có mốc thời gian và số phút', '> Y podcast [12:34]' in sec2 and '45 phút' in sec2)
+    check('Nhật ký: mục 3 có mọi link đã đọc, bỏ bài đã xoá', 'https://b.substack.com/p/cu' in sec3 and 'xoa' not in md and '(3)' in md.split('## 3.')[1].split('\n')[0])
+    same = pg.evaluate("""() => import('/js/readlog.js').then((m) => db.get('kv', 'articles').then((a) => m.bodyOf(m.buildLog(a, 1765600000000)) === m.bodyOf(m.buildLog(a, 1765600060000))))""")
+    check('Nhật ký: chỉ đổi giờ cập nhật thì coi như không đổi nội dung', same)
+    # Ghi lên Drive
+    r1 = pg.evaluate("import('/js/readlog.js').then((m) => m.exportLog())")
+    log = [v for v in D['files'].values() if v['tag'] == 'readlog']
+    folder = [v for v in D['files'].values() if v['tag'] == 'readlog-folder']
+    check('Nhật ký: lần đầu tạo thư mục "Nhật ký đọc" và file trong đó', r1['written'] and len(log) == 1 and len(folder) == 1 and folder[0]['name'] == 'Nhật ký đọc' and 'Doan hay so mot' in log[0]['content'], json.dumps(D, ensure_ascii=False)[:600])
+    p0, a0 = D['posts'], D['patches']
+    r2 = pg.evaluate("import('/js/readlog.js').then((m) => m.exportLog())")
+    check('Nhật ký: không có gì mới thì không ghi', not r2['written'] and D['posts'] == p0 and D['patches'] == a0)
+    pg.evaluate("import('/js/articles.js').then((m) => m.saveQuote('https://a.substack.com/p/moi', { text: 'Doan hay so ba moi them' }))")
+    r3 = pg.evaluate("import('/js/readlog.js').then((m) => m.exportLog())")
+    log = [v for v in D['files'].values() if v['tag'] == 'readlog']
+    check('Nhật ký: thêm đoạn hay thì ghi đè đúng file cũ', r3['written'] and D['patches'] == a0 + 1 and D['posts'] == p0 and len(log) == 1 and 'Doan hay so ba moi them' in log[0]['content'])
+    # File trên Drive bị xoá tay → tạo lại
+    D['files'] = {}
+    pg.evaluate("import('/js/articles.js').then((m) => m.saveQuote('https://a.substack.com/p/moi', { text: 'Doan thu tu' }))")
+    pg.evaluate("import('/js/readlog.js').then((m) => m.exportLog())")
+    check('Nhật ký: file trên Drive bị xoá thì tạo lại', len([v for v in D['files'].values() if v['tag'] == 'readlog']) == 1)
+    # Thiếu quyền drive.file
+    D['deny'] = True
+    pg.evaluate("db.set('kv', 'readlogMeta', {})")
+    err = pg.evaluate("import('/js/readlog.js').then((m) => m.exportLog().then(() => 'ok', (e) => e.name))")
+    meta = pg.evaluate("db.get('kv', 'readlogMeta')")
+    check('Nhật ký: thiếu quyền ghi thì báo ScopeError và ghi lại lỗi', err == 'ScopeError' and meta.get('error') == 'scope', f'{err} {meta}')
+    ctx.close()
+    # Cài đặt: có mục Nhật ký, công tắc mặc định bật, nút Cấp quyền hiện khi thiếu quyền
+    ctx2 = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx2.add_init_script(FAKE_SPEECH)
+    ctx2.add_init_script(OPEN_GROUPS)
+    pg = ctx2.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'readlog-settings: {e}'))
+    pg.goto(f'{BASE}/index.html#/settings'); pg.wait_for_timeout(1500)
+    check('Nhật ký (Cài đặt): có mục, tự ghi mặc định bật', pg.locator('.readlog').count() == 1 and pg.is_checked('[data-action="readlog-auto"]') and 'Chưa ghi lần nào' in pg.text_content('.readlog-status'))
+    pg.evaluate("import('/js/db.js').then(({ db }) => db.set('kv', 'readlogMeta', { error: 'scope', errorAt: Date.now() }))")
+    pg.goto(f'{BASE}/index.html#/'); pg.wait_for_timeout(300); pg.goto(f'{BASE}/index.html#/settings'); pg.wait_for_timeout(800)
+    check('Nhật ký (Cài đặt): thiếu quyền thì hiện nút Cấp quyền', pg.is_visible('[data-action="readlog-grant"]') and 'Cấp quyền' in pg.text_content('.readlog-status'))
+    pg.uncheck('[data-action="readlog-auto"]'); pg.wait_for_timeout(300)
+    off = pg.evaluate("import('/js/readlog.js').then((m) => m.autoOn())")
+    check('Nhật ký (Cài đặt): tắt công tắc thì lưu lại', off is False)
+    ctx2.close()
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
@@ -990,6 +1093,7 @@ with sync_playwright() as p:
     test_spread(b)
     test_crop(b)
     test_sync(b)
+    test_readlog(b)
     test_cloud(b)
     b.close()
 srv.shutdown()

@@ -16,6 +16,7 @@ import { bar, continueBook, level, nav } from './app-library.js';
 import { info, displayTitle, isFinished, ACCENTS, pctOf } from './app-model.js';
 import { paperPct } from './app-paper.js';
 import { app, S } from './app-state.js';
+import { readlogMeta, autoOn, FOLDER_NAME, LOG_NAME } from './readlog.js';
 import { sessListen, deviceName } from './app.js';
 
 // ---------------- Màn Thống kê ----------------
@@ -106,7 +107,7 @@ async function renderSettings() {
           </div>
         </details>
         <details class="grp card" data-grp="app"${S.grpOpen.has('app') ? ' open' : ''}>
-          <summary><span class="grp-head"><strong>Cài đặt</strong><span class="muted sm">Nghe sách · Thư mục Drive · Gemini · Tải offline · Bộ nhớ · Đồng bộ · Tài khoản</span></span>${icon('chevron', 20)}</summary>
+          <summary><span class="grp-head"><strong>Cài đặt</strong><span class="muted sm">Nghe sách · Nhật ký cho Claude · Thư mục Drive · Gemini · Tải offline · Bộ nhớ · Đồng bộ · Tài khoản</span></span>${icon('chevron', 20)}</summary>
           <div class="grp-body">
         <section class="card form" aria-label="Nghe sách">
           <p><strong>Nghe sách</strong></p>
@@ -135,6 +136,12 @@ async function renderSettings() {
           <p class="muted xs tts-voice-note" hidden></p>
           <div class="inline-btns"><button type="button" class="btn ghost" data-action="tts-test" data-lang="vi">Nghe thử tiếng Việt</button><button type="button" class="btn ghost" data-action="tts-test" data-lang="en">Nghe thử tiếng Anh</button></div>
           <p class="muted xs">Giọng của máy lưu riêng từng máy và cần bật màn hình trong lúc nghe. Tốc độ chỉnh ngay trên thanh nghe khi đọc sách. Chỉ dùng cho sách chữ (PDF có chữ, EPUB/MOBI), không dùng cho truyện tranh và PDF scan.</p>
+        </section>
+        <section class="card form readlog" aria-label="Nhật ký đọc cho Claude Duet">
+          <label class="switch-row"><span><strong>Nhật ký đọc cho Claude Duet</strong><br><span class="muted xs">Tự ghi bài đã đọc, đoạn hay và gu đọc vào file <span class="tnum">${esc(FOLDER_NAME)}/${esc(LOG_NAME)}</span> trên Drive mỗi khi có thay đổi.</span></span><input type="checkbox" data-action="readlog-auto"></label>
+          <p class="muted sm readlog-status">Đang kiểm tra…</p>
+          <div class="inline-btns"><button type="button" class="btn ghost" data-action="readlog-now">Ghi ngay</button><button type="button" class="btn ghost" data-action="readlog-copy">Copy nhật ký</button><button type="button" class="btn" data-action="readlog-grant" hidden>Cấp quyền</button><a class="btn ghost readlog-open" target="_blank" rel="noopener" hidden>Mở file trên Drive</a></div>
+          <p class="muted xs">Chỉ có bài viết và podcast, không có sách. App dùng quyền drive.file: chỉ chạm vào file do app tạo, không đọc/sửa file khác. “Copy nhật ký” để dán tay khi chưa ghi được lên Drive.</p>
         </section>
         <section class="card form">
           <label for="root">Thư mục sách trên Google Drive</label>
@@ -175,6 +182,24 @@ async function renderSettings() {
   markThemeSeg(app);
   fillVoiceSelects();
   fillCloudSettings();
+  fillReadlog();
+}
+
+// Phần Nhật ký đọc cho Claude Duet: công tắc tự ghi, lần ghi cuối, lỗi thiếu quyền.
+async function fillReadlog() {
+  const box = app.querySelector('.readlog');
+  if (!box) return;
+  const [m, on] = await Promise.all([readlogMeta(), autoOn()]);
+  box.querySelector('[data-action="readlog-auto"]').checked = on;
+  const scope = m.error === 'scope';
+  const st = box.querySelector('.readlog-status');
+  st.textContent = scope ? 'Chưa ghi được: app cần thêm quyền ghi file nhật ký. Bấm “Cấp quyền” (chỉ cần một lần).'
+    : m.error === 'other' && (m.errorAt || 0) > (m.at || 0) ? `Lần ghi gần nhất lỗi (${fmtTime(m.errorAt)}), app sẽ thử lại ở lần đồng bộ sau.`
+    : m.at ? `Đã ghi lúc ${fmtTime(m.at)}` : 'Chưa ghi lần nào.';
+  box.querySelector('[data-action="readlog-grant"]').hidden = !scope;
+  const a = box.querySelector('.readlog-open');
+  a.hidden = !m.link;
+  if (m.link) a.href = m.link;
 }
 
 // Phần giọng Google trong Cài đặt: chọn bộ đọc, key, danh sách giọng, số ký tự đã dùng.
@@ -303,4 +328,4 @@ async function addCloudUsage(chars) {
 }
 const fmtChars = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2).replace('.', ',')} triệu` : Math.round(n).toLocaleString('vi-VN'));
 
-export { renderStats, refreshUiSummary, uiSummary, renderSettings, fillCloudSettings, fillVoiceSelects, saveSettings, bookmarkHooks, listenHooks, usageKey, cloudUsage, cloudConfig, addCloudUsage, fmtChars };
+export { renderStats, refreshUiSummary, uiSummary, renderSettings, fillCloudSettings, fillReadlog, fillVoiceSelects, saveSettings, bookmarkHooks, listenHooks, usageKey, cloudUsage, cloudConfig, addCloudUsage, fmtChars };
