@@ -43,6 +43,12 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - **Cài đặt → Nhật ký đọc cho Claude Duet**: công tắc tự ghi (mặc định bật, đồng bộ giữa các máy), **Ghi ngay**, **Copy nhật ký** (dán tay khi chưa ghi được), **Mở file trên Drive**.
 - Mã: `js/readlog.js` (`buildLog` thuần, kiểm thử được).
 
+## Nếp đọc (v1.32.0)
+- Khối **Nếp đọc** trong Thống kê (sau heatmap), theo kỳ Tuần/Tháng/Năm đang chọn. Dưới 10 phiên hợp lệ thì báo "cần thêm x phiên".
+- **Chân dung một dòng** do app gán theo ngưỡng cố định, không dùng AI: khung giờ chiếm ≥ 40% → "Đọc <khung>"; trung vị phiên ≥ 30′ "phiên dài", ≤ 10′ "phiên ngắn"; thể loại ≥ 50% → "nghiêng <thể loại>"; nghe ≥ 40% "nghe nhiều"; sách giấy ≥ 40% "chuộng sách giấy".
+- **Khung giờ** (6 khung, theo giờ bắt đầu phiên, không gồm sách giấy) · **Độ dài phiên** (<10′, 10–30′, 30–60′, ≥60′, trung vị) · **Ngày trong tuần** · **Kênh đọc** (màn hình / nghe / sách giấy) · **Nhịp hoàn thành** (trung vị số ngày từ phiên đầu tới ngày xong; trong các cuốn bắt đầu trong kỳ, tỷ lệ đang treo = sách giấy Bỏ dở hoặc chưa xong và hơn 30 ngày chưa mở).
+- Mã: `js/dna.js` (`computeDna` thuần, kiểm thử được).
+
 ## Kệ thông minh (v1.31.0)
 - Ở kiểu **Kệ sách**, các kệ ✦ nằm trên kệ thể loại; kệ không có sách thì tự ẩn. Thanh thể loại có thêm nút ✦ cho từng kệ.
 - 5 kệ có sẵn: **Đang đọc dở** (mở trong 14 ngày, chưa xong) · **Bỏ quên** (đã bắt đầu, hơn 30 ngày chưa mở) · **Chưa mở** · **Chờ đánh giá** (xong, đã bấm "Để sau") · **Đáng đọc lại** (từ 9 điểm, gồm cả sách đã dọn khỏi Drive: bìa mờ, ghi "đã dọn", chạm thì nhắc chép lại file).

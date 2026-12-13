@@ -20,6 +20,7 @@ Cần Python 3, Playwright (`pip install playwright`) và Google Chrome hoặc C
 | Hình nền | chọn ảnh thì hiện sau nội dung, ảnh xem trước, độ rõ, giữ sau khi mở lại, bỏ hình nền |
 | Nhật ký đọc | hồ sơ 30 ngày, bài 14 ngày kèm đoạn hay, podcast có mốc giờ, mục link đã đọc bỏ bài đã xoá, chỉ đổi giờ thì không ghi, lần đầu tạo thư mục + file, sửa thì ghi đè đúng file, file bị xoá thì tạo lại, thiếu quyền báo ScopeError, Cài đặt (công tắc, nút Cấp quyền) |
 | Kệ thông minh | 5 kệ có sẵn đúng sách và thứ tự, nằm trên kệ thể loại, sách đã dọn hiện mờ, tắt kệ, xếp thứ tự, tạo/sửa/xoá kệ tự tạo, lưu đồng bộ, Danh sách không có kệ ✦, kệ trống tự ẩn |
+| Nếp đọc | chưa đủ phiên, bỏ phiên < 1 phút, khung giờ không gồm sách giấy, độ dài phiên + trung vị, kênh đọc, ngày trong tuần, nhịp hoàn thành, tỷ lệ treo, chân dung theo ngưỡng, hiện trên Thống kê |
 | Đồng bộ | lần đầu tạo file, không đổi thì không tải/ghi, sửa trên máy thì chỉ ghi, máy khác sửa thì tải về gộp, dữ liệu máy bị xoá thì không ghi đè mất dữ liệu |
 
 ## File

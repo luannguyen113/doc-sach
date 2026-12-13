@@ -1141,6 +1141,51 @@ def test_smart(b):
     ctx.close()
 
 
+def test_dna(b):
+    """v1.32.0: Nếp đọc — khung giờ, độ dài phiên, ngày trong tuần, kênh đọc, nhịp hoàn thành, chân dung theo ngưỡng, chưa đủ phiên."""
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx.add_init_script(FAKE_SPEECH)
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'dna: {e}'))
+    pg.goto(f'{BASE}/index.html#/stats'); pg.wait_for_timeout(1200)
+    check('Nếp đọc: chưa đủ phiên thì báo cần thêm', 'Cần thêm' in pg.text_content('.dna') and '0/10' in pg.text_content('.dna'))
+    res = pg.evaluate("""(async () => { const { computeDna } = await import('/js/dna.js'); const D = 864e5;
+      const base = new Date(); base.setHours(0, 0, 0, 0); const now = base.getTime() + 23.5 * 3600e3;
+      const at = (daysAgo, h) => base.getTime() - daysAgo * D + h * 3600e3;
+      const S = [];
+      for (let i = 0; i < 8; i++) S.push({ id: 'e' + i, bookId: i < 4 ? 'k1' : 'k2', genre: 'Kiếm hiệp', start: at(i, 20), end: at(i, 20) + 40 * 60e3, activeSec: 40 * 60, listenSec: i === 0 ? 40 * 60 : 0 });
+      S.push({ id: 'm1', bookId: 'v1', genre: 'Văn học', start: at(1, 8), end: at(1, 8) + 6e5, activeSec: 600 });
+      S.push({ id: 'm2', bookId: 'v1', genre: 'Văn học', start: at(2, 8), end: at(2, 8) + 6e5, activeSec: 600 });
+      S.push({ id: 'p1', kind: 'paper', bookId: 'pp', genre: 'Kinh tế', start: at(3, 1), end: at(3, 2), activeSec: 3600 });
+      S.push({ id: 'old', bookId: 'h1', genre: 'Văn học', start: at(45, 9), end: at(45, 9) + 6e5, activeSec: 600 });
+      S.push({ id: 'h1b', bookId: 'h1', genre: 'Văn học', start: at(40, 9), end: at(40, 9) + 6e5, activeSec: 600 });
+      S.push({ id: 'x', bookId: 'z', start: at(1, 3), end: at(1, 3) + 2e4, activeSec: 20 });
+      const progress = { k1: { finished: true, finishedAt: at(0, 21) }, k2: {} };
+      const d = computeDna({ sessions: S, progress, paper: { pp: { status: 'dropped' } }, range: { start: now - 50 * D, end: now }, now });
+      return { n: d.n, slots: Object.fromEntries(d.slots.map(s => [s.id, Math.round(s.min)])), lens: d.lens.map(l => l.count), med: d.medianMin,
+        ch: [d.channel.screen, d.channel.listen, d.channel.paper].map(x => Math.round(x * 100)), pace: d.pace, started: d.started, tags: d.tags,
+        wdSum: Math.round(d.weekdays.reduce((a, w) => a + w.min, 0)) };
+    })()""")
+    check('Nếp đọc: bỏ phiên dưới 1 phút', res['n'] == 13, str(res['n']))
+    check('Nếp đọc: khung giờ theo giờ bắt đầu, không gồm sách giấy', res['slots'] == {'dawn': 0, 'morning': 40, 'noon': 0, 'afternoon': 0, 'evening': 320, 'night': 0}, str(res['slots']))
+    check('Nếp đọc: độ dài phiên và trung vị', res['lens'] == [0, 4, 8, 1] and res['med'] == 40, str(res))
+    check('Nếp đọc: kênh đọc màn hình / nghe / sách giấy', res['ch'] == [76, 10, 14], str(res['ch']))
+    check('Nếp đọc: ngày trong tuần cộng đủ phút', res['wdSum'] == 420, str(res['wdSum']))
+    check('Nếp đọc: nhịp hoàn thành từ phiên đầu tới ngày xong', res['pace'] == {'n': 1, 'days': 4}, str(res['pace']))
+    check('Nếp đọc: tỷ lệ treo (Bỏ dở + hơn 30 ngày chưa mở)', res['started'] == {'n': 5, 'hung': 2, 'finished': 1}, str(res['started']))
+    check('Nếp đọc: chân dung theo ngưỡng', res['tags'] == ['Đọc tối', 'phiên dài', 'nghiêng kiếm hiệp'], str(res['tags']))
+    # Hiển thị trên màn Thống kê
+    pg.evaluate("""(async () => { const { db } = await import('/js/db.js'); const now = Date.now();
+      for (let i = 0; i < 12; i++) await db.set('sessions', null, { id: 's' + i, bookId: 'b' + (i % 3), genre: i % 2 ? 'Văn học' : 'Truyện tranh', start: now - i * 3600e3 - 60e3, end: now - i * 3600e3, activeSec: 25 * 60 }); })()""")
+    pg.reload(); pg.wait_for_timeout(1200)
+    pg.click('[data-action="stats-period"][data-period="year"]'); pg.wait_for_timeout(400)
+    txt = pg.text_content('.dna')
+    check('Nếp đọc: hiện trên Thống kê với chân dung, 4 khối và câu đọc số liệu', pg.evaluate("document.querySelectorAll('.dna .dna-tags .pill').length") >= 2 and all(k in txt for k in ['Khung giờ', 'Độ dài phiên', 'Ngày trong tuần', 'Kênh đọc', 'Nhịp hoàn thành', '->']), txt[:200])
+    pg.evaluate("document.querySelector('.dna').scrollIntoView()")
+    pg.screenshot(path='/tmp/v132_dna.png', full_page=False)
+    ctx.close()
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
@@ -1159,6 +1204,7 @@ with sync_playwright() as p:
     ctx.close()
     test_groups(b)
     test_smart(b)
+    test_dna(b)
     test_spread(b)
     test_crop(b)
     test_sync(b)

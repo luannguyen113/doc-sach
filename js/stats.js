@@ -178,7 +178,7 @@ function weekTubesHtml(st, cont) {
     </section>`;
 }
 
-export function renderStatsHtml(st, { readingRows, cont }) {
+export function renderStatsHtml(st, { readingRows, cont, dna = '' }) {
   const P = PERIODS[st.period];
   const dur = fmtDuration(st.cur.minutes);
   const avg = st.cur.count ? Math.round(st.cur.minutes / st.cur.count) : 0;
@@ -246,6 +246,7 @@ export function renderStatsHtml(st, { readingRows, cont }) {
         ${heat}
         <p class="read">Có đọc ${activeDays}/${pastDays} ngày -> ${pastDays ? Math.round((activeDays / pastDays) * 100) : 0}% số ngày.</p>
       </section>
+      ${dna}
 
       <div class="stats-grid">
         <section class="card" aria-label="Theo thể loại">

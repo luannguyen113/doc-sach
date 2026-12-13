@@ -6,6 +6,7 @@ import { netType, storageUsage } from './storage.js';
 import { lastSyncAt, getPref, setPref } from './sync.js';
 import { esc, icon, fmtMB, fmtTime, toast, themeSegHtml, markThemeSeg } from './ui.js';
 import { computeStats, renderStatsHtml } from './stats.js';
+import { computeDna, dnaHtml } from './dna.js';
 import { activePaper, paperTitle } from './paper.js';
 import { loadBookmarks, addBookmark, deleteBookmarks, bookmarksOf } from './bookmarks.js';
 import { hasWall, wallUrl, wallLevel, LEVELS as WALL_LEVELS } from './wallpaper.js';
@@ -54,7 +55,7 @@ function renderStats() {
   }
   const cb = continueBook();
   const cont = cb ? { href: `#/read/${encodeURIComponent(cb.id)}`, title: displayTitle(cb) } : null;
-  app.innerHTML = `<div class="page wide">${renderStatsHtml(st, { readingRows: rows.join(''), cont })}${nav('stats')}</div>`;
+  app.innerHTML = `<div class="page wide">${renderStatsHtml(st, { readingRows: rows.join(''), cont, dna: dnaHtml(computeDna({ sessions: S.sessions, progress: S.progress, paper: S.paper, range: st.r }), { week: 'tuần này', month: 'tháng này', year: 'năm nay' }[S.statsPeriod]) })}${nav('stats')}</div>`;
 }
 
 // ---------------- Màn Cài đặt ----------------
