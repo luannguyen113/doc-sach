@@ -102,7 +102,7 @@ export class Reader {
           ${spreadRowHtml()}
           <label class="switch-row"><span>Cắt lề trắng</span><input type="checkbox" class="rd-crop-sw"></label>
           <label class="switch-row"><span>Trang bìa đứng riêng khi xem 2 trang</span><input type="checkbox" class="rd-cover"></label>
-          <div class="inline-btns"><button type="button" class="btn ghost rd-goto-btn">Tới trang…</button><button type="button" class="btn ghost rd-bms-btn">Dấu trang…</button></div>
+          <div class="inline-btns"><button type="button" class="btn ghost rd-goto-btn">Tới trang…</button><button type="button" class="btn ghost rd-bms-btn">Dấu trang…</button><button type="button" class="btn ghost rd-recap-btn">Tóm tắt tới đây</button></div>
         </div>
         </div>
         <div class="rd-stage" tabindex="0" aria-label="Trang sách">
@@ -821,6 +821,22 @@ export class Reader {
     return this.itemsCache.get(n);
   }
 
+  // ---------- Tóm tắt tới đây (v1.33.0) ----------
+  // Chỉ cho chế độ Sách chữ và PDF có lớp chữ. Trả về số trang cuối đang hiện + hàm lấy chữ một trang (đã bỏ số trang, tiêu đề lặp).
+  async recapSource() {
+    if (!this.pdf || this.o.kind !== 'text') return null;
+    const last = Math.max(...this.spreadFor(this.page));
+    if (!(await this.pageItemsFor(last)) && !(await this.pageItemsFor(this.spreadFor(this.page)[0]))) return { scanned: true };
+    return {
+      kind: 'pdf', last, total: this.total,
+      pageText: async (n) => {
+        const items = await this.pageItemsFor(n);
+        if (!items) return '';
+        return Reader.spreadText([{ page: n, items }]).text;
+      },
+    };
+  }
+
   async ttsTextFor(pages) {
     const data = [];
     for (const page of pages) {
@@ -996,6 +1012,7 @@ export class Reader {
     this.label.addEventListener('click', () => this.openGoto(), sig);
     this.root.querySelector('.rd-goto-btn').addEventListener('click', () => this.openGoto(), sig);
     this.root.querySelector('.rd-bms-btn').addEventListener('click', () => this.openBookmarks(), sig);
+    this.root.querySelector('.rd-recap-btn').addEventListener('click', () => { this.hideChrome?.(); this.o.onRecap?.(); }, sig);
     this.btnBm.addEventListener('click', () => this.toggleBookmark(), sig);
     this.btnTts.addEventListener('click', () => this.openListen(), sig);
     window.addEventListener('themechange', () => markThemeSeg(this.panel), sig);

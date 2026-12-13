@@ -43,6 +43,15 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - **Cài đặt → Nhật ký đọc cho Claude Duet**: công tắc tự ghi (mặc định bật, đồng bộ giữa các máy), **Ghi ngay**, **Copy nhật ký** (dán tay khi chưa ghi được), **Mở file trên Drive**.
 - Mã: `js/readlog.js` (`buildLog` thuần, kiểm thử được).
 
+## Tóm tắt tới đây (v1.33.0)
+- Sách chữ (PDF chế độ Sách chữ có lớp chữ, EPUB/MOBI/PRC/AZW3): nút **Tóm tắt tới đây** trong bảng ⋯ (PDF) hoặc Aa (EPUB). Truyện tranh, CBZ, PDF scan không có.
+- **Chống spoil**: chỉ gửi chữ từ đầu sách tới chỗ đang hiện (PDF: tới trang cuối đang hiện, đã bỏ số trang/tiêu đề lặp; EPUB: các chương trước lấy trọn, chương đang mở chỉ tới chỗ đang hiện). Lời nhắc cấm Gemini dùng hiểu biết có sẵn về tác phẩm. Với truyện nổi tiếng vẫn có rủi ro, app ghi rõ dưới bản tóm tắt.
+- **Sách dài**: chia đoạn cố định (PDF 40 trang; EPUB gom chương theo dung lượng ~300 KB). Đoạn đã đọc qua được ghi chú một lần, lưu ở `kv recapNotes` (kèm mã băm chữ; file đổi thì làm lại); phần đang đọc dở gửi nguyên văn (tối đa 120.000 ký tự cuối).
+- **Bộ nhiều tập**: nếu tập ngay trước có bản tóm tắt đã lưu thì nối vào làm bối cảnh.
+- Kết quả 150–250 từ, 3 phần: Nhân vật đã xuất hiện · Diễn biến chính · Đang dừng ở đâu. Lưu ở `kv recaps` theo sách (riêng từng máy, không đồng bộ); mở lại đúng chỗ thì hiện ngay, không gọi Gemini; đọc tiếp thì có nút **Tóm tắt tới chỗ này**. Không tính vào giờ đọc.
+- **Gợi ý**: mở lại cuốn sách chữ đang đọc dở mà hơn 7 ngày chưa mở → thông báo một chạm "Tóm tắt tới đây"; không tự gọi Gemini.
+- Mã: `js/recap.js` (chia đoạn, lời nhắc, gọi Gemini dạng chữ), `js/app-recap.js` (bảng hiển thị, gợi ý); `recapSource()` trong `reader.js` và `ebook.js`.
+
 ## Nếp đọc (v1.32.0)
 - Khối **Nếp đọc** trong Thống kê (sau heatmap), theo kỳ Tuần/Tháng/Năm đang chọn. Dưới 10 phiên hợp lệ thì báo "cần thêm x phiên".
 - **Chân dung một dòng** do app gán theo ngưỡng cố định, không dùng AI: khung giờ chiếm ≥ 40% → "Đọc <khung>"; trung vị phiên ≥ 30′ "phiên dài", ≤ 10′ "phiên ngắn"; thể loại ≥ 50% → "nghiêng <thể loại>"; nghe ≥ 40% "nghe nhiều"; sách giấy ≥ 40% "chuộng sách giấy".

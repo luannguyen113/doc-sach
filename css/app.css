@@ -679,3 +679,12 @@ details.grp[open] > summary svg { transform: rotate(180deg); }
 .dna-stack .c3, .dna-legend .c3 { background: color-mix(in srgb, var(--text) 35%, var(--surface)); }
 .dna-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0 0; color: var(--muted); }
 .dna-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+
+/* v1.33.0 — Tóm tắt tới đây */
+.rd[data-kind="manga"] .rd-recap-btn { display: none; }
+.recap-body { display: flex; flex-direction: column; gap: 8px; }
+.recap-text h3 { margin: 12px 0 4px; font-size: 15px; }
+.recap-text h3:first-child { margin-top: 0; }
+.recap-text p, .recap-text li { margin: 0 0 6px; font-size: 15px; line-height: 1.55; }
+.recap-text ul { margin: 0; padding-left: 20px; }
+.recap-step { min-height: 48px; display: flex; align-items: center; }

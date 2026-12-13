@@ -141,6 +141,7 @@ export class EbookReader {
             </div>
             ${themeSegHtml()}
             ${spreadRowHtml()}
+            <div class="inline-btns"><button type="button" class="btn ghost rd-recap-btn">Tóm tắt tới đây</button></div>
           </div>
         </div>
         <div class="rd-stage" aria-label="Nội dung sách"></div>
@@ -514,6 +515,33 @@ export class EbookReader {
     return s.startsWith('vi') ? 'vi' : s.startsWith('en') ? 'en' : undefined;
   }
 
+  // ---------- Tóm tắt tới đây (v1.33.0) ----------
+  // Các chương trước chương đang mở lấy trọn; chương đang mở chỉ lấy tới chỗ đang hiện. Không đụng tới phần sau.
+  async recapSource() {
+    const secs = this.book?.sections || [];
+    const c = this.ttsContents();
+    if (!secs.length || !c?.doc) return null;
+    const cur = c.index ?? 0;
+    const clean = (doc) => { doc.querySelectorAll('script,style,noscript').forEach((x) => x.remove()); return (doc.body?.textContent || '').replace(/\s+/g, ' ').trim(); };
+    return {
+      kind: 'epub', cur, sizes: secs.map((x) => x.size || 0), page: this.loc?.page || 1,
+      sectionText: async (i) => {
+        if (i === cur) {
+          const range = this.view.lastLocation?.range;
+          const doc = c.doc;
+          if (!range) return '';
+          const r = doc.createRange();
+          r.setStart(doc.body, 0);
+          try { r.setEnd(range.endContainer, range.endOffset); } catch { return ''; }
+          return r.toString().replace(/\s+/g, ' ').trim();
+        }
+        const s = secs[i];
+        if (s.linear === 'no') return '';
+        try { return clean(await s.createDocument()); } catch { return ''; }
+      },
+    };
+  }
+
   ttsContents() { return this.view?.renderer?.getContents?.()?.[0] || null; }
 
   // Đoạn đọc = chương đang mở (một file HTML trong sách), từ đầu vùng đang hiện ('view') hoặc từ đầu chương ('start').
@@ -706,6 +734,7 @@ export class EbookReader {
     this.root.querySelector('.rd-left').addEventListener('click', () => this.left(), sig);
     this.root.querySelector('.rd-right').addEventListener('click', () => this.right(), sig);
     this.root.querySelector('.eb-toc-btn').addEventListener('click', () => this.openToc(), sig);
+    this.root.querySelector('.rd-recap-btn').addEventListener('click', () => { this.hideChrome?.(); this.o.onRecap?.(); }, sig);
     this.btnBm.addEventListener('click', () => this.toggleBookmark(), sig);
     this.root.querySelector('.rd-tts-btn').addEventListener('click', () => this.openListen(), sig);
     const keep = (e) => { this.selBarBusy = true; clearTimeout(this.selHideTimer); e.preventDefault(); };

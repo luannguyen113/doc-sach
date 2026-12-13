@@ -1186,6 +1186,84 @@ def test_dna(b):
     ctx.close()
 
 
+GEM = {'prompts': []}
+
+
+def gem_route(route):
+    req = route.request
+    if '/models?' in req.url or req.url.split('?')[0].endswith('/models'):
+        return route.fulfill(status=200, content_type='application/json', body=json.dumps({'models': [{'name': 'models/gemini-2.5-flash', 'supportedGenerationMethods': ['generateContent']}]}))
+    prompt = json.loads(req.post_data)['contents'][0]['parts'][0]['text']
+    GEM['prompts'].append(prompt)
+    out = 'Ghi chú thử.' if prompt.startswith('Bạn ghi chú') else '**Nhân vật đã xuất hiện**\n- An: nhân vật chính\nDiễn biến chính:\nAn lên đường.\n## Đang dừng ở đâu\nAn tới bến sông.'
+    return route.fulfill(status=200, content_type='application/json', body=json.dumps({'candidates': [{'content': {'parts': [{'text': out}]}}]}))
+
+
+def test_recap(b):
+    """v1.33.0: Tóm tắt tới đây — chỉ gửi chữ tới chỗ đang đọc, chia đoạn + lưu ghi chú, bảng hiển thị, ẩn ở truyện tranh, gợi ý khi lâu chưa mở."""
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx.add_init_script(FAKE_SPEECH)
+    ctx.route('**/generativelanguage.googleapis.com/**', gem_route)
+    # ---- Chia đoạn (thuần) ----
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'recap: {e}'))
+    pg.goto(f'{BASE}/index.html#/settings'); pg.wait_for_timeout(800)
+    pl = pg.evaluate("""import('/js/recap.js').then(({ plan }) => [plan({ kind: 'pdf', last: 95 }), plan({ kind: 'pdf', last: 40 }), plan({ kind: 'epub', cur: 3, page: 77, sizes: [200000, 150000, 50000, 400000, 10000] })]
+      .map(p => ({ b: p.blocks.map(x => x.key), t: [p.tail.units[0], p.tail.units[p.tail.units.length - 1]], w: p.where })))""")
+    check('Tóm tắt: PDF chia đoạn 40 trang, phần dở gửi nguyên văn', pl[0] == {'b': ['p1-40', 'p41-80'], 't': [81, 95], 'w': 'trang 95'} and pl[1] == {'b': [], 't': [1, 40], 'w': 'trang 40'}, str(pl[:2]))
+    check('Tóm tắt: EPUB gom chương theo dung lượng, ranh giới cố định', pl[2] == {'b': ['s0-1'], 't': [2, 3], 'w': 'trang quy đổi 77'}, str(pl[2]))
+    # Ghi chú đoạn đã đọc chỉ gọi Gemini một lần
+    calls = pg.evaluate("""(async () => { const { makeRecap } = await import('/js/recap.js'); let n = []; const gen = async (k, p) => { n.push(p.startsWith('Bạn ghi chú') ? 'note' : 'final'); return { text: 'ok', model: 'm' }; };
+      const src = { kind: 'pdf', last: 85, total: 200, pageText: async (i) => 'Trang ' + i + ' nội dung.' };
+      await makeRecap({ key: 'k', bookId: 'x', title: 'T', src, gen }); const a = n.slice(); n = [];
+      await makeRecap({ key: 'k', bookId: 'x', title: 'T', src, gen }); return [a, n]; })()""")
+    check('Tóm tắt: ghi chú đoạn đã đọc lưu lại, lần sau không gửi lại', calls == [['note', 'note', 'final'], ['final']], str(calls))
+    pg.close()
+    # ---- PDF: chỉ lấy chữ tới trang đang hiện ----
+    pg = open_reader(ctx, 'pdf')
+    pg.evaluate("R.goTo(2)"); pg.wait_for_timeout(600)
+    r = pg.evaluate("""(async () => { const src = await R.recapSource(); const { makeRecap } = await import('/js/recap.js'); let prompt = '';
+      await makeRecap({ key: 'k', bookId: 'pdfx', title: 'Thử', src, gen: async (k, p) => { prompt = p; return { text: 'ok', model: 'm' }; } });
+      return { last: src.last, p1: await src.pageText(1), p3: await src.pageText(3), prompt }; })()""")
+    probe3 = r['p3'][:40]
+    check('Tóm tắt (PDF): gửi chữ tới trang đang đọc, không gửi trang sau', r['last'] == 2 and r['p1'][:30] in r['prompt'] and probe3 and probe3 not in r['prompt'], f"last={r['last']} p3={probe3!r}")
+    check('Tóm tắt: lời nhắc cấm dùng hiểu biết có sẵn và yêu cầu 3 phần', 'TUYỆT ĐỐI không dùng hiểu biết có sẵn' in r['prompt'] and 'Đang dừng ở đâu' in r['prompt'] and 'dừng ở trang 2' in r['prompt'])
+    check('Tóm tắt (PDF): bỏ số trang/tiêu đề lặp khỏi chữ gửi đi', not any(x.strip().isdigit() for x in r['p1'].split('  ')))
+    pg.evaluate("R.setKind ? R.setKind('manga') : null"); pg.evaluate("document.querySelector('.rd').dataset.kind = 'manga'"); pg.wait_for_timeout(200)
+    check('Tóm tắt: ẩn nút ở chế độ Truyện tranh', not pg.is_visible('.rd-recap-btn'))
+    pg.close()
+    # ---- EPUB: chương trước lấy trọn, chương đang mở chỉ tới chỗ đang hiện ----
+    pg = open_reader(ctx, 'epub')
+    e = pg.evaluate("""(async () => { const s0 = await R.recapSource(); const c0 = await s0.sectionText(s0.cur);
+      await R.view.renderer.nextSection(); await new Promise(r => setTimeout(r, 800));
+      const s1 = await R.recapSource(); return { cur0: s0.cur, c0, cur1: s1.cur, full0: await s1.sectionText(s0.cur), n: s1.sizes.length }; })()""")
+    check('Tóm tắt (EPUB): chương trước lấy trọn, chương đang mở chỉ tới chỗ đang hiện', e['cur1'] == e['cur0'] + 1 and len(e['full0']) > 50 and len(e['full0']) >= len(e['c0']), str({k: (v if not isinstance(v, str) else len(v)) for k, v in e.items()}))
+    pg.close()
+    # ---- Trong app: nút, bảng tóm tắt, lưu và mở lại, gợi ý khi lâu chưa mở ----
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'recap-app: {e}'))
+    pg.goto(f'{BASE}/index.html#/'); pg.wait_for_timeout(1000)
+    pg.evaluate("""(async () => { const { db } = await import('/js/db.js'); await db.set('kv', 'settings', { geminiKey: 'test-key', rootFolder: 'Đọc sách' });
+      await db.set('kv', 'library', { scannedAt: Date.now(), books: [{ id: 'rb', name: 'Truyen Chu.pdf', genre: 'Văn học', size: 50000 }] });
+      await db.set('progress', 'rb', { page: 2, last: 2, total: 3, updatedAt: Date.now() - 10 * 864e5 });
+      const blob = await (await fetch('/tests/samples/book.pdf')).blob(); const m = await import('/js/storage.js'); await m.saveLocal('rb', blob); })()""")
+    pg.reload(); pg.wait_for_timeout(1200)
+    GEM['prompts'].clear()
+    pg.evaluate("location.hash = '#/read/rb'"); pg.wait_for_timeout(3500)
+    t = pg.evaluate("document.querySelector('.toast.show')?.textContent || ''")
+    check('Tóm tắt: mở lại cuốn hơn 7 ngày chưa đọc thì gợi ý, chưa gọi Gemini', '10 ngày' in t and 'Tóm tắt tới đây' in t and not GEM['prompts'], t)
+    pg.click('.toast-btn'); pg.wait_for_timeout(2500)
+    html = pg.inner_html('dialog.recap .recap-text') if pg.locator('dialog.recap .recap-text').count() else ''
+    check('Tóm tắt: bảng hiện 3 phần, bỏ ký hiệu Markdown', html.count('<h3>') == 3 and '<li>An: nhân vật chính</li>' in html and '**' not in html and '#' not in html, html[:200])
+    check('Tóm tắt: ghi rõ tóm tắt tới trang nào', 'Tới trang 2' in pg.text_content('dialog.recap'))
+    pg.screenshot(path='/tmp/v133_recap.png')
+    n = len(GEM['prompts'])
+    pg.click('dialog.recap [data-close]'); pg.wait_for_timeout(200)
+    pg.evaluate("document.querySelector('.rd-recap-btn').click()"); pg.wait_for_timeout(800)
+    check('Tóm tắt: mở lại đúng chỗ thì hiện bản đã lưu, không gọi Gemini', len(GEM['prompts']) == n and pg.locator('dialog.recap h3').count() == 3 and pg.text_content('dialog.recap [data-make]') == 'Tạo lại')
+    ctx.close()
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
@@ -1205,6 +1283,7 @@ with sync_playwright() as p:
     test_groups(b)
     test_smart(b)
     test_dna(b)
+    test_recap(b)
     test_spread(b)
     test_crop(b)
     test_sync(b)

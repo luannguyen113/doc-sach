@@ -15,6 +15,7 @@ import { onReaderSelection, openHighlightEditor } from './app-notes.js';
 import { queuePdfFinished, showPendingRate } from './app-ratings.js';
 import { bookmarkHooks, listenHooks } from './app-settings.js';
 import { app, S } from './app-state.js';
+import { openRecap, maybeSuggestRecap } from './app-recap.js';
 import { notifyUpdate, signIn, T, sessActivity, sessPage, sessFlush, releaseWake } from './app.js';
 
 // ---------------- Mở sách ----------------
@@ -52,6 +53,7 @@ async function openBook(id) {
     onSelection: (action, sel) => onReaderSelection(b, action, sel),
     onHighlightTap: (hid) => openHighlightEditor(S.highlights[hid]),
     onEnd: () => onReachEnd(b),
+    onRecap: () => openRecap(b),
     ...bookmarkHooks(id),
     ...(await listenHooks()),
   });
@@ -91,6 +93,7 @@ async function openBook(id) {
   try {
     await reader.open(src);
     if (reader.pdf && !S.covers.has(id)) makeCover(reader.pdf, id);
+    maybeSuggestRecap(b, p, kind);
   } catch (e) {
     if (S.reader !== reader) return;
     if (e instanceof AuthError) reader.showMsg('Phiên Google đã hết hạn.', 'Kết nối lại', async () => { await signIn(); closeReader(); openBook(id); });
@@ -127,6 +130,7 @@ async function openEbook(b) {
     onActivity: sessActivity,
     onStyleChange: (st) => setPref('reflow', st),
     onEnd: () => onReachEnd(b),
+    onRecap: () => openRecap(b),
     highlights: () => highlightsOf(S.highlights, id),
     onSelection: (action, sel) => onReaderSelection(b, action, sel),
     onHighlightTap: (hid) => openHighlightEditor(S.highlights[hid]),
@@ -157,6 +161,7 @@ async function openEbook(b) {
   try {
     await reader.open(new File([file], b.name, { type: file.type || '' }));
     if (S.reader === reader && !S.covers.has(id)) makeEbookCover(reader, id);
+    if (S.reader === reader) maybeSuggestRecap(b, p, 'text');
   } catch (e) {
     if (S.reader !== reader) return;
     reader.showMsg('Không mở được sách này. File có thể bị khoá bản quyền (DRM, thường gặp với sách mua trên Kindle) hoặc bị hỏng.', 'Về thư viện', () => { location.hash = '#/'; });
