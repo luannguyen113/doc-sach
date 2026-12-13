@@ -23,6 +23,7 @@ import { uploadPendingCovers, renderPaperDetail, recomputePaper, openPaperEditor
 import { pdfTarget, paperTarget, openRatingDialog } from './app-ratings.js';
 import { renderStats, refreshUiSummary, renderSettings, fillCloudSettings, fillReadlog, saveSettings, cloudConfig, addCloudUsage } from './app-settings.js';
 import { app, S } from './app-state.js';
+import { normSmart } from './smart.js';
 import { scheduleExport, exportLog, currentLog, setAuto, ScopeError } from './readlog.js';
 
 // ---------------- Khởi động ----------------
@@ -59,6 +60,7 @@ async function boot() {
     setFont(FONTS[rf] ? rf : 'serif');
   }
   S.shelfOrder = normShelfOrder(await getPref('shelfOrder'));
+  S.smart = normSmart(await getPref('smartShelves'));
   const gk = await getPref('geminiKey');
   if (gk != null && !S.settings.geminiKey) S.settings.geminiKey = gk;
   if (settings) S.settings = { ...S.settings, ...settings };
@@ -146,6 +148,7 @@ async function reloadFromDb() {
   S.reader?.refreshHighlights();
   S.reader?.refreshBookmarks?.();
   S.shelfOrder = normShelfOrder(await getPref('shelfOrder'));
+  S.smart = normSmart(await getPref('smartShelves'));
   const gk = await getPref('geminiKey');
   if (gk != null) S.settings.geminiKey = gk;
   runPolicy();
@@ -305,6 +308,7 @@ async function onClick(e) {
   const id = el.dataset.id;
   if (a === 'signin') return signIn();
   if (a === 'shelf-sort') return openShelfSort();
+  if (a === 'smart-ghost') { toast(`“${el.dataset.t}” đã dọn khỏi Drive. Chép file lại vào thư mục thể loại để đọc lại.`); return; }
   if (a === 'lib-view') { try { localStorage.setItem('libView', el.dataset.v); } catch { /* bỏ qua */ } return renderLibrary(); }
   if (a === 'lib-jump') {
     if (el.dataset.g === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }

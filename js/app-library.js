@@ -6,9 +6,10 @@ import { setPref } from './sync.js';
 import { esc, icon, fmtMB, fmtTime, toast } from './ui.js';
 import { activePaper, paperTitle } from './paper.js';
 import { ratingOf, rKey } from './ratings.js';
+import { BUILTIN, KINDS, STATUSES, buildSmartShelves, shelfName, rulesText, normRules, newShelfId } from './smart.js';
 import { bookById, info, displayTitle, nextVolume, isFinished, fmtOf, pctOf, dlSignature, patchDownloadBadges } from './app-model.js';
 import { paperPct, paperCover, paperSeriesCard, pts, paperRow } from './app-paper.js';
-import { pdfTarget, ratePill, rateBadge, seriesRateRow } from './app-ratings.js';
+import { pdfTarget, paperTarget, ratePill, rateBadge, seriesRateRow } from './app-ratings.js';
 import { app, S } from './app-state.js';
 import { refresh, streakInfo } from './app.js';
 
@@ -155,11 +156,14 @@ function renderLibrary() {
   const genreHtml = genreList.map(([genre, groups], gi) => (view === 'shelf'
     ? `<section class="shelf-sec" id="g-${gi}" aria-label="${esc(genre)}"><div class="shelf-head"><h2>${esc(genre)} <span class="muted sm">· ${groups.length}</span></h2><button type="button" class="linkish" data-action="lib-seeall" data-g="${gi}">Xem hết</button></div><div class="shelf">${groups.map(shelfItem).join('')}</div></section>`
     : `<section id="g-${gi}" aria-label="${esc(genre)}"><h2 class="h2">${esc(genre)}</h2><div class="list">${groups.map((g) => (g.paper ? paperRow(g.paper) : g.papers ? paperSeriesCard(g) : g.series && g.items.length > 1 ? seriesCard(g) : bookRow(g.items[0]))).join('')}</div></section>`)).join('');
+  // v1.31.0: Kệ thông minh (chỉ ở kiểu Kệ sách), nằm trên các kệ thể loại.
+  const smart = view === 'shelf' ? buildSmartShelves(S.smart, smartUnits(genreList)) : [];
+  const smartHtml = smart.map((sh, si) => `<section class="shelf-sec smart" id="g-s${si}" aria-label="${esc(sh.name)}"><div class="shelf-head"><h2><span class="smart-mark" aria-hidden="true">✦</span> ${esc(sh.name)} <span class="muted sm">· ${sh.items.length}</span></h2></div><div class="shelf">${sh.items.map((u) => (u.ghost ? ghostItem(u) : shelfItem(u.g))).join('')}</div></section>`).join('');
   const total = genreList.reduce((a, [, gs]) => a + gs.length, 0);
   const libBar = genreList.length ? `<div class="lib-bar">
       <div class="seg-tabs lib-view" role="tablist" aria-label="Kiểu xem">${[['shelf', 'Kệ sách'], ['list', 'Danh sách']].map(([v, l]) => `<button type="button" role="tab" data-action="lib-view" data-v="${v}" aria-selected="${view === v}" class="${view === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <button type="button" class="icon-btn sort-btn" data-action="shelf-sort" aria-label="Sắp xếp kệ" title="Sắp xếp kệ">${icon('sort', 20)}</button>
-      <nav class="gchips" aria-label="Thể loại"><button type="button" data-action="lib-jump" data-g="top">Tất cả <span>${total}</span></button>${genreList.map(([genre, gs], gi) => `<button type="button" data-action="lib-jump" data-g="${gi}" data-name="${esc(genre)}">${esc(genre)} <span>${gs.length}</span></button>`).join('')}</nav>
+      <nav class="gchips" aria-label="Thể loại"><button type="button" data-action="lib-jump" data-g="top">Tất cả <span>${total}</span></button>${smart.map((sh, si) => `<button type="button" class="smart-chip" data-action="lib-jump" data-g="s${si}" data-smart="${esc(sh.id)}">✦ ${esc(sh.name)} <span>${sh.items.length}</span></button>`).join('')}${genreList.map(([genre, gs], gi) => `<button type="button" data-action="lib-jump" data-g="${gi}" data-name="${esc(genre)}">${esc(genre)} <span>${gs.length}</span></button>`).join('')}</nav>
     </div>` : '';
 
   const empty = !S.books.length && !activePaper(S.paper).length && !S.scanning && !S.libError && !S.needAuth
@@ -188,6 +192,7 @@ function renderLibrary() {
         </section>
         ${contHtml}
         ${libBar}
+        ${smartHtml}
         ${genreHtml}
         ${empty}
       </main>
@@ -237,12 +242,25 @@ function openShelfSort() {
   const shown = [...app.querySelectorAll('.gchips [data-g]:not([data-g="top"])')].map((b) => b.dataset.name).filter((n) => names.includes(n));
   let mode = S.shelfOrder.mode;
   let list = [...shown, ...names.filter((n) => !shown.includes(n)).sort(byName)];
+  // v1.31.0: kệ thông minh — bật/tắt, xếp thứ tự, tạo/sửa kệ tự tạo; lưu cùng nút Lưu.
+  const smartList = S.smart.list.map((x) => ({ ...x }));
+  const drawSmart = () => {
+    dlg.querySelector('.sm-list').innerHTML = smartList.map((x, i) => {
+      const b = BUILTIN.find((o) => o.id === x.id);
+      const sub = b ? b.desc : rulesText(x.rules || {});
+      return `<li data-i="${i}"><label class="sm-on"><input type="checkbox" data-sm-on="${i}"${x.on ? ' checked' : ''} aria-label="Hiện kệ ${esc(shelfName(x))}"></label>
+        <span class="sm-txt"><span class="ss-name">✦ ${esc(shelfName(x))}</span><span class="muted xs">${esc(sub)}</span></span>
+        ${b ? '' : `<button type="button" class="icon-btn sm" data-sm-edit="${i}" aria-label="Sửa kệ ${esc(x.name)}">${icon('edit', 18)}</button>`}
+        <button type="button" class="icon-btn sm" data-smv="-1" data-i="${i}" aria-label="Đưa ${esc(shelfName(x))} lên"${i === 0 ? ' disabled' : ''}>${icon('up', 18)}</button>
+        <button type="button" class="icon-btn sm" data-smv="1" data-i="${i}" aria-label="Đưa ${esc(shelfName(x))} xuống"${i === smartList.length - 1 ? ' disabled' : ''}>${icon('down', 18)}</button></li>`;
+    }).join('');
+  };
   const dlg = document.createElement('dialog');
   dlg.className = 'sheet shelf-sort';
   dlg.setAttribute('aria-label', 'Sắp xếp kệ');
   const draw = () => {
     dlg.querySelector('.ss-modes').innerHTML = SHELF_MODES.map(([m, l, d]) => `<button type="button" role="radio" class="opt ss-mode" data-m="${m}" aria-checked="${mode === m}"><strong>${l}</strong><span class="muted xs">${d}</span></button>`).join('');
-    const ul = dlg.querySelector('.ss-list');
+    const ul = dlg.querySelector('.ss-list:not(.sm-list)');
     ul.hidden = mode !== 'manual';
     ul.innerHTML = list.map((g, i) => `<li data-i="${i}"><span class="ss-grip" aria-hidden="true">${icon('grip', 20)}</span><span class="ss-name">${esc(g)}</span>
       <button type="button" class="icon-btn sm" data-mv="-1" data-i="${i}" aria-label="Đưa ${esc(g)} lên"${i === 0 ? ' disabled' : ''}>${icon('up', 18)}</button>
@@ -250,13 +268,41 @@ function openShelfSort() {
   };
   dlg.innerHTML = `<form class="sheet-body" method="dialog">
       <h2 class="sheet-title">Sắp xếp kệ</h2>
+      <h3 class="ss-h">Kệ thông minh <span class="muted xs">· luôn nằm trên, kệ trống tự ẩn</span></h3>
+      <ul class="ss-list sm-list" aria-label="Kệ thông minh"></ul>
+      <button type="button" class="btn ghost sm-add" data-sm-add>${icon('plus', 18)}Tạo kệ thông minh</button>
+      <h3 class="ss-h">Kệ thể loại</h3>
       <div class="opt-list ss-modes" role="radiogroup" aria-label="Cách xếp kệ"></div>
-      <ul class="ss-list" aria-label="Thứ tự kệ"></ul>
+      <ul class="ss-list gl-list" aria-label="Thứ tự kệ"></ul>
       <p class="muted xs">Thứ tự dùng chung cho Kệ sách, Danh sách và thanh thể loại, đồng bộ giữa các máy. Thư mục đổi tên trên Drive được coi là kệ mới, nằm cuối.</p>
       <div class="sheet-actions"><button type="button" class="btn ghost" data-close>Huỷ</button><button type="button" class="btn primary" data-save>Lưu</button></div>
     </form>`;
   draw();
+  drawSmart();
+  dlg.addEventListener('change', (e) => {
+    const on = e.target.closest('[data-sm-on]');
+    if (on) smartList[Number(on.dataset.smOn)].on = on.checked;
+  });
   dlg.addEventListener('click', async (e) => {
+    const smv = e.target.closest('[data-smv]');
+    if (smv) {
+      const i = Number(smv.dataset.i); const j = i + Number(smv.dataset.smv);
+      if (j < 0 || j >= smartList.length) return;
+      [smartList[i], smartList[j]] = [smartList[j], smartList[i]];
+      drawSmart();
+      dlg.querySelector(`[data-smv="${smv.dataset.smv}"][data-i="${j}"]`)?.focus();
+      return;
+    }
+    const ed = e.target.closest('[data-sm-edit]');
+    if (ed) {
+      const i = Number(ed.dataset.smEdit);
+      openSmartEditor(smartList[i], (d) => { if (d) smartList[i] = d; else smartList.splice(i, 1); drawSmart(); });
+      return;
+    }
+    if (e.target.closest('[data-sm-add]')) {
+      openSmartEditor(null, (d) => { if (d) { smartList.push(d); drawSmart(); } });
+      return;
+    }
     const m = e.target.closest('.ss-mode');
     if (m) { mode = m.dataset.m; draw(); return; }
     const mv = e.target.closest('[data-mv]');
@@ -272,6 +318,8 @@ function openShelfSort() {
     if (e.target.closest('[data-save]')) {
       S.shelfOrder = { mode, order: mode === 'manual' ? list : S.shelfOrder.order };
       await setPref('shelfOrder', S.shelfOrder);
+      S.smart = { list: smartList };
+      await setPref('smartShelves', S.smart);
       dlg.close();
       renderLibrary();
       toast('Đã lưu thứ tự kệ');
@@ -290,7 +338,7 @@ function openShelfSort() {
   });
   dlg.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    const items = [...dlg.querySelectorAll('.ss-list li')];
+    const items = [...dlg.querySelectorAll('.ss-list:not(.sm-list) li')];
     const over = items.find((x) => { const r = x.getBoundingClientRect(); return e.clientY >= r.top && e.clientY <= r.bottom; });
     if (!over || over === drag.li) return;
     const to = Number(over.dataset.i);
@@ -298,7 +346,7 @@ function openShelfSort() {
     list.splice(to, 0, g);
     draw();
     drag.from = to;
-    drag.li = dlg.querySelector(`.ss-list li[data-i="${to}"]`);
+    drag.li = dlg.querySelector(`.ss-list:not(.sm-list) li[data-i="${to}"]`);
     drag.li.classList.add('dragging');
   });
   const end = () => { if (drag) { drag.li?.classList.remove('dragging'); drag = null; } };
@@ -345,6 +393,89 @@ function shelfItem(g) {
   const pct = p ? (p.finished ? 100 : pctOf(p)) : 0;
   const meta = p?.finished ? `Xong${score(pdfTarget(b).key)}` : p ? `${pct}%` : 'Chưa đọc';
   return cell(`#/read/${encodeURIComponent(b.id)}`, cover(b, 'cover shelf-img'), displayTitle(b), meta, pct, false);
+}
+
+// ---------- Kệ thông minh (v1.31.0) ----------
+const KIND_OF = (b) => { const f = fmtOf(b); return f === 'pdf' ? 'pdf' : f === 'cbz' ? 'cbz' : 'ebook'; };
+const paperTs = (p) => p.lastReadAt || (p.page ? p.updatedAt : 0) || 0;
+const paperStatus = (p) => (p.status === 'done' ? 'done' : p.status === 'dropped' ? 'dropped' : p.page ? 'reading' : 'unread');
+
+// Đổi các nhóm đang hiện trên kệ thể loại thành "mục" cho bộ lọc, thêm sách đã chấm từ 9 điểm mà không còn trong thư viện (ghost).
+function smartUnits(genreList) {
+  const units = [];
+  const rate = (key) => { const r = ratingOf(S.ratings, key); return { score: r?.score || 0, pending: Boolean(r?.pending && !r?.score) }; };
+  for (const [genre, groups] of genreList) {
+    for (const g of groups) {
+      let u;
+      if (g.paper) {
+        const p = g.paper; const t = paperTarget(p);
+        u = { key: t.key, title: t.title, kind: 'paper', status: paperStatus(p), lastTs: paperTs(p) };
+      } else if (g.papers) {
+        const vols = g.papers; const t = paperTarget(vols[0]);
+        const st = vols.every((v) => v.status === 'done') ? 'done' : vols.some((v) => paperStatus(v) === 'reading') ? 'reading'
+          : vols.every((v) => v.status === 'dropped') ? 'dropped' : vols.some((v) => v.status === 'done' || v.page) ? 'reading' : 'unread';
+        u = { key: t.key, title: t.title, kind: 'paper', status: st, lastTs: Math.max(0, ...vols.map(paperTs)) };
+      } else {
+        const items = g.items; const t = pdfTarget(items[0]);
+        const done = items.every((i) => isFinished(i.id));
+        const any = items.some((i) => S.progress[i.id]);
+        u = { key: t.key, title: t.title, kind: KIND_OF(items[0]), status: done ? 'done' : any ? 'reading' : 'unread',
+          lastTs: Math.max(0, ...items.map((i) => S.progress[i.id]?.updatedAt || 0)) };
+      }
+      units.push({ ...u, ...rate(u.key), genre, g });
+    }
+  }
+  const present = new Set(units.map((u) => u.key));
+  for (const r of Object.values(S.ratings || {})) {
+    if (!r || r.deleted || !r.score || present.has(r.key)) continue;
+    units.push({ key: r.key, title: r.title || '(Không tên)', kind: r.source === 'paper' ? 'paper' : 'pdf', status: 'done', lastTs: r.ratedAt || 0, score: r.score, ghost: true, genre: '' });
+  }
+  return units;
+}
+
+// Sách đã dọn khỏi Drive: bìa mờ, không mở được; chạm thì nhắc cách đọc lại.
+function ghostItem(u) {
+  const label = u.title.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
+  return `<button type="button" class="shelf-item ghost" data-action="smart-ghost" data-t="${esc(u.title)}">
+      <span class="shelf-cover"><span class="cover shelf-img ph"><span>${esc(label)}</span></span></span>
+      <span class="shelf-bar" style="--p:100%" aria-hidden="true"></span>
+      <span class="shelf-t">${esc(u.title)}</span><span class="shelf-m muted tnum">${u.score}/10 · đã dọn</span></button>`;
+}
+
+// Bảng tạo / sửa kệ tự tạo. onDone(def | null) — null = đã xoá.
+function openSmartEditor(def, onDone) {
+  const genres = [...new Set([...S.books.map((b) => b.genre), ...activePaper(S.paper).map((p) => p.genre)].filter(Boolean))].sort(byName);
+  const r = def?.rules || {};
+  const opt = (arr, cur) => arr.map(([v, l]) => `<option value="${esc(v)}"${(cur || '') === v ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  const dlg = document.createElement('dialog');
+  dlg.className = 'sheet smart-edit';
+  dlg.setAttribute('aria-label', def ? 'Sửa kệ thông minh' : 'Tạo kệ thông minh');
+  dlg.innerHTML = `<form class="sheet-body" method="dialog">
+      <h2 class="sheet-title">${def ? 'Sửa kệ thông minh' : 'Tạo kệ thông minh'}</h2>
+      <label for="sm-name">Tên kệ</label><input id="sm-name" maxlength="40" required value="${esc(def?.name || '')}" placeholder="Ví dụ: Kiếm hiệp đọc dở">
+      <p class="muted xs">Sách phải thoả <strong>tất cả</strong> điều kiện đã chọn.</p>
+      <label for="sm-genre">Thể loại</label><select id="sm-genre">${opt([['', 'Mọi thể loại'], ...genres.map((g) => [g, g])], r.genre)}</select>
+      <label for="sm-kind">Loại sách</label><select id="sm-kind">${opt(KINDS, r.kind)}</select>
+      <label for="sm-status">Trạng thái</label><select id="sm-status">${opt(STATUSES, r.status)}</select>
+      <label for="sm-score">Điểm tối thiểu</label><select id="sm-score">${opt([['', 'Không lọc theo điểm'], ...[10, 9, 8, 7, 6, 5].map((n) => [String(n), `Từ ${n} điểm`])], r.minScore ? String(r.minScore) : '')}</select>
+      <label for="sm-idle">Lâu chưa mở</label><select id="sm-idle">${opt([['', 'Không lọc'], ...[7, 14, 30, 60, 90, 180].map((n) => [String(n), `Hơn ${n} ngày chưa mở`])], r.idleDays ? String(r.idleDays) : '')}</select>
+      <div class="sheet-actions">${def ? '<button type="button" class="btn ghost danger" data-del>Xoá kệ</button><span style="flex:1"></span>' : ''}<button type="button" class="btn ghost" data-close>Huỷ</button><button type="button" class="btn primary" data-ok>${def ? 'Lưu' : 'Tạo'}</button></div>
+    </form>`;
+  dlg.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close]')) { dlg.close(); return; }
+    if (e.target.closest('[data-del]')) { dlg.close(); onDone(null); return; }
+    if (e.target.closest('[data-ok]')) {
+      const name = dlg.querySelector('#sm-name').value.trim();
+      if (!name) { dlg.querySelector('#sm-name').focus(); toast('Hãy đặt tên kệ'); return; }
+      const v = (id) => dlg.querySelector(id).value;
+      const rules = normRules({ genre: v('#sm-genre'), kind: v('#sm-kind'), status: v('#sm-status'), minScore: v('#sm-score'), idleDays: v('#sm-idle') });
+      dlg.close();
+      onDone({ id: def?.id || newShelfId(), on: def ? def.on : true, name: name.slice(0, 40), rules });
+    }
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 function paperContinueCard(b) {

@@ -43,6 +43,13 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - **Cài đặt → Nhật ký đọc cho Claude Duet**: công tắc tự ghi (mặc định bật, đồng bộ giữa các máy), **Ghi ngay**, **Copy nhật ký** (dán tay khi chưa ghi được), **Mở file trên Drive**.
 - Mã: `js/readlog.js` (`buildLog` thuần, kiểm thử được).
 
+## Kệ thông minh (v1.31.0)
+- Ở kiểu **Kệ sách**, các kệ ✦ nằm trên kệ thể loại; kệ không có sách thì tự ẩn. Thanh thể loại có thêm nút ✦ cho từng kệ.
+- 5 kệ có sẵn: **Đang đọc dở** (mở trong 14 ngày, chưa xong) · **Bỏ quên** (đã bắt đầu, hơn 30 ngày chưa mở) · **Chưa mở** · **Chờ đánh giá** (xong, đã bấm "Để sau") · **Đáng đọc lại** (từ 9 điểm, gồm cả sách đã dọn khỏi Drive: bìa mờ, ghi "đã dọn", chạm thì nhắc chép lại file).
+- Một mục trên kệ = một cuốn lẻ, một bộ (tính trạng thái theo cả bộ), một sách giấy hoặc bộ sách giấy.
+- **⇅ Sắp xếp kệ** có thêm phần Kệ thông minh: bật/tắt, ↑↓ xếp thứ tự, **Tạo kệ thông minh** với điều kiện cộng dồn (thể loại, loại sách, trạng thái, điểm tối thiểu, số ngày chưa mở); kệ tự tạo sửa/xoá được.
+- Lưu ở pref `smartShelves` (`{ list: [{ id, on, name?, rules? }] }`), đồng bộ giữa các máy. Logic lọc thuần ở `js/smart.js`.
+
 ## Sách dàn chữ: EPUB, MOBI, PRC, AZW3 (v1.12.0)
 - Chép file vào cùng thư mục thể loại trên Drive như PDF; thẻ sách hiện thêm nhãn định dạng (vd **EPUB**).
 - Chữ tự dàn theo màn hình: màn ngoài Fold 1 cột, màn trong / tablet / laptop 2 cột. Nút **Aa**: cỡ chữ (70–220%), font có chân / không chân, giãn dòng, kiểu đọc **Lật trang** hoặc **Cuộn dọc**. Tuỳ chọn chữ dùng chung cho mọi sách và đồng bộ giữa các máy.

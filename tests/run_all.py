@@ -410,8 +410,8 @@ def test_library(ctx):
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errs.append(f'library2: {e}'))
     pg.goto(f'{BASE}/index.html#/'); pg.evaluate("localStorage.removeItem('libView')"); pg.reload(); pg.wait_for_timeout(1500)
-    check('Thư viện: mặc định Kệ sách', pg.evaluate("document.querySelectorAll('.shelf .shelf-item').length") == 2 and pg.get_attribute('[data-action="lib-view"][data-v="shelf"]', 'aria-selected') == 'true')
-    chips = pg.evaluate("[...document.querySelectorAll('.gchips button')].map(b => b.textContent.replace(/\\s+/g, ' ').trim())")
+    check('Thư viện: mặc định Kệ sách', pg.evaluate("document.querySelectorAll('.shelf-sec:not(.smart) .shelf-item').length") == 2 and pg.get_attribute('[data-action="lib-view"][data-v="shelf"]', 'aria-selected') == 'true')
+    chips = pg.evaluate("[...document.querySelectorAll('.gchips button:not(.smart-chip)')].map(b => b.textContent.replace(/\\s+/g, ' ').trim())")
     check('Thư viện: thanh thể loại có Tất cả + từng thể loại kèm số', chips == ['Tất cả 2', 'Truyện tranh 1', 'Văn học 1'], str(chips))
     pg.screenshot(path='/tmp/v121_shelf.png', full_page=True)
     pg.click('[data-action="lib-view"][data-v="list"]'); pg.wait_for_timeout(300)
@@ -428,12 +428,12 @@ def test_library(ctx):
     chips = lambda: pg.evaluate("[...document.querySelectorAll('.gchips [data-name]')].map(b => b.dataset.name)")
     check('Sắp xếp kệ: mặc định theo tên', chips() == ['Truyện tranh', 'Văn học'], str(chips()))
     pg.click('[data-action="shelf-sort"]'); pg.wait_for_timeout(200)
-    check('Sắp xếp kệ: bảng có 3 chế độ, danh sách ẩn khi chưa chọn Tự sắp xếp', pg.evaluate("document.querySelectorAll('.ss-mode').length") == 3 and not pg.is_visible('.ss-list'))
+    check('Sắp xếp kệ: bảng có 3 chế độ, danh sách ẩn khi chưa chọn Tự sắp xếp', pg.evaluate("document.querySelectorAll('.ss-mode').length") == 3 and not pg.is_visible('.gl-list'))
     pg.click('.ss-mode[data-m="manual"]')
-    pg.click('.ss-list [data-mv="-1"][data-i="1"]')
+    pg.click('.gl-list [data-mv="-1"][data-i="1"]')
     pg.screenshot(path='/tmp/v122_sort.png')
     pg.click('[data-save]'); pg.wait_for_timeout(400)
-    check('Sắp xếp kệ: đưa Văn học lên đầu (nút ↑)', chips() == ['Văn học', 'Truyện tranh'] and pg.evaluate("document.querySelector('.shelf-sec h2').textContent").startswith('Văn học'), str(chips()))
+    check('Sắp xếp kệ: đưa Văn học lên đầu (nút ↑)', chips() == ['Văn học', 'Truyện tranh'] and pg.evaluate("document.querySelector('.shelf-sec:not(.smart) h2').textContent").startswith('Văn học'), str(chips()))
     saved = pg.evaluate("import('/js/sync.js').then(m => m.getPref('shelfOrder'))")
     check('Sắp xếp kệ: lưu vào dữ liệu đồng bộ', saved == {'mode': 'manual', 'order': ['Văn học', 'Truyện tranh']}, str(saved))
     pg.evaluate("""import('/js/db.js').then(async ({ db }) => { const lib = await db.get('kv', 'library'); lib.books.push({ id: 'b9', name: 'Su Viet.pdf', genre: 'Lịch sử', size: 1000000 }); await db.set('kv', 'library', lib); })""")
@@ -1073,6 +1073,74 @@ def test_readlog(b):
     ctx2.close()
 
 
+def test_smart(b):
+    """v1.31.0: Kệ thông minh — 5 kệ có sẵn, kệ trống tự ẩn, sách đã dọn trong Đáng đọc lại, tắt kệ, xếp thứ tự, tự tạo kệ."""
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx.add_init_script(FAKE_SPEECH)
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'smart: {e}'))
+    pg.goto(f'{BASE}/index.html#/settings'); pg.wait_for_timeout(1200)
+    pg.evaluate("""(async () => { const { db } = await import('/js/db.js'); const D = 864e5, now = Date.now();
+      await db.set('kv', 'library', { scannedAt: now, books: [
+        { id: 'r1', name: 'Dang Doc.pdf', genre: 'Văn học', size: 1e6 },
+        { id: 'f1', name: 'Quen Lau.epub', genre: 'Văn học', format: 'epub', size: 1e6 },
+        { id: 'u1', name: 'Chua Mo.pdf', genre: 'Kinh tế', size: 1e6 },
+        { id: 'k1', name: 'Kiem Hiep-V1.pdf', genre: 'Kiếm hiệp', size: 1e6 },
+        { id: 'k2', name: 'Kiem Hiep-V2.pdf', genre: 'Kiếm hiệp', size: 1e6 },
+        { id: 'd1', name: 'Doc Xong.pdf', genre: 'Kinh tế', size: 1e6 } ] });
+      await db.set('progress', 'r1', { page: 5, last: 5, total: 100, updatedAt: now - 2 * D });
+      await db.set('progress', 'f1', { page: 9, last: 9, total: 100, fraction: 0.09, updatedAt: now - 40 * D });
+      await db.set('progress', 'k1', { page: 200, total: 200, finished: true, updatedAt: now - 1 * D });
+      await db.set('progress', 'd1', { page: 50, total: 50, finished: true, updatedAt: now - 3 * D });
+      await db.set('kv', 'ratings', {
+        'pdf:d1': { key: 'pdf:d1', title: 'Doc Xong', scope: 'book', source: 'pdf', pending: true, updatedAt: now },
+        'pdfs:Kiếm hiệp/Kiem Hiep': { key: 'pdfs:Kiếm hiệp/Kiem Hiep', title: 'Kiem Hiep', scope: 'series', source: 'pdf', score: 9, ratedAt: now, updatedAt: now },
+        'pdf:gone': { key: 'pdf:gone', title: 'Sach Da Don', scope: 'book', source: 'pdf', score: 10, ratedAt: now - 99 * D, updatedAt: now } });
+    })()""")
+    pg.goto(f'{BASE}/index.html#/'); pg.reload(); pg.wait_for_timeout(1800)
+    shelves = lambda: pg.evaluate("[...document.querySelectorAll('.shelf-sec.smart')].map(s => s.querySelector('h2').textContent.replace(/\\s+/g,' ').replace('✦','').trim() + ': ' + [...s.querySelectorAll('.shelf-t')].map(t => t.textContent).join(', '))")
+    sh = shelves()
+    check('Kệ thông minh: 5 kệ có sẵn, đúng sách, đúng thứ tự', sh == ['Đang đọc dở · 2: Kiem Hiep, Dang Doc', 'Bỏ quên · 1: Quen Lau', 'Chưa mở · 1: Chua Mo', 'Chờ đánh giá · 1: Doc Xong', 'Đáng đọc lại · 2: Sach Da Don, Kiem Hiep'], str(sh))
+    check('Kệ thông minh: nằm trên các kệ thể loại', pg.evaluate("document.querySelector('.shelf-sec').classList.contains('smart')"))
+    check('Kệ thông minh: sách đã dọn hiện mờ, ghi "đã dọn"', pg.evaluate("[...document.querySelectorAll('.shelf-item.ghost .shelf-m')].map(e => e.textContent)") == ['10/10 · đã dọn'])
+    pg.click('.shelf-item.ghost'); pg.wait_for_timeout(200)
+    check('Kệ thông minh: chạm sách đã dọn thì nhắc chép lại', 'đã dọn khỏi Drive' in pg.evaluate("document.querySelector('.toast')?.textContent || ''"))
+    chips = pg.evaluate("[...document.querySelectorAll('.gchips .smart-chip')].map(b => b.textContent.trim())")
+    check('Kệ thông minh: có nút trên thanh thể loại', len(chips) == 5 and chips[0].startswith('✦ Đang đọc dở'), str(chips))
+    pg.screenshot(path='/tmp/v131_smart.png', full_page=True)
+    # Tắt "Chưa mở", đưa "Đáng đọc lại" lên đầu
+    pg.click('[data-action="shelf-sort"]'); pg.wait_for_timeout(200)
+    check('Kệ thông minh: bảng ⇅ có 5 kệ có sẵn và nút tạo kệ', pg.evaluate("document.querySelectorAll('.sm-list li').length") == 5 and pg.is_visible('[data-sm-add]'))
+    pg.screenshot(path='/tmp/v131_sort.png')
+    pg.uncheck('[data-sm-on="2"]')
+    for i in (4, 3, 2, 1):
+        pg.click(f'.sm-list [data-smv="-1"][data-i="{i}"]')
+    pg.click('[data-sm-add]'); pg.wait_for_timeout(200)
+    pg.fill('#sm-name', 'Kinh tế đã xong')
+    pg.select_option('#sm-genre', 'Kinh tế'); pg.select_option('#sm-status', 'done')
+    pg.screenshot(path='/tmp/v131_edit.png')
+    pg.click('.smart-edit [data-ok]'); pg.wait_for_timeout(200)
+    check('Kệ thông minh: kệ tự tạo vào danh sách, có mô tả quy tắc', 'Kinh tế · Đã xong' in pg.text_content('.sm-list li:last-child'))
+    pg.click('.shelf-sort [data-save]'); pg.wait_for_timeout(400)
+    sh = shelves()
+    check('Kệ thông minh: tắt kệ, xếp lại thứ tự và kệ tự tạo hiện ra', [x.split(' ·')[0] for x in sh] == ['Đáng đọc lại', 'Đang đọc dở', 'Bỏ quên', 'Chờ đánh giá', 'Kinh tế đã xong'] and sh[-1].endswith(': Doc Xong'), str(sh))
+    saved = pg.evaluate("import('/js/sync.js').then(m => m.getPref('smartShelves'))")
+    check('Kệ thông minh: lưu vào dữ liệu đồng bộ', [x['id'] for x in saved['list']][:2] == ['reread', 'reading'] and any(x['id'] == 'unread' and x['on'] is False for x in saved['list']) and saved['list'][-1]['rules'] == {'genre': 'Kinh tế', 'status': 'done'}, str(saved))
+    # Sửa rồi xoá kệ tự tạo
+    pg.click('[data-action="shelf-sort"]'); pg.wait_for_timeout(200)
+    pg.click('[data-sm-edit="5"]'); pg.wait_for_timeout(200)
+    check('Kệ thông minh: mở lại kệ tự tạo thì giữ điều kiện', pg.input_value('#sm-genre') == 'Kinh tế' and pg.input_value('#sm-status') == 'done')
+    pg.click('.smart-edit [data-del]'); pg.click('.shelf-sort [data-save]'); pg.wait_for_timeout(300)
+    check('Kệ thông minh: xoá kệ tự tạo', 'Kinh tế đã xong' not in ' '.join(shelves()))
+    # Danh sách không có kệ thông minh; kệ trống tự ẩn
+    pg.click('[data-action="lib-view"][data-v="list"]'); pg.wait_for_timeout(200)
+    check('Kệ thông minh: kiểu Danh sách không hiện kệ ✦', pg.evaluate("document.querySelectorAll('.shelf-sec.smart, .smart-chip').length") == 0)
+    pg.evaluate("localStorage.removeItem('libView')")
+    pg.evaluate("import('/js/db.js').then(({ db }) => db.set('kv', 'ratings', {}))"); pg.reload(); pg.wait_for_timeout(1500)
+    check('Kệ thông minh: kệ không còn sách thì tự ẩn', not any(x.startswith(('Đáng đọc lại', 'Chờ đánh giá')) for x in shelves()), str(shelves()))
+    ctx.close()
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
@@ -1090,6 +1158,7 @@ with sync_playwright() as p:
     test_ui_v119(ctx)
     ctx.close()
     test_groups(b)
+    test_smart(b)
     test_spread(b)
     test_crop(b)
     test_sync(b)

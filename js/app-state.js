@@ -7,6 +7,7 @@ const app = document.getElementById('app');
 document.addEventListener('error', (e) => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
 
 const S = {
+  smart: { list: [] }, // v1.31.0: kệ thông minh (pref smartShelves, đồng bộ)
   shelfOrder: { mode: 'name', order: [] }, // v1.22.0: thứ tự kệ (đồng bộ giữa các máy qua prefs)
   grpOpen: new Set(), // v1.20.0: nhóm đang mở ở màn Cài đặt (chỉ trong phiên)
   books: [],
