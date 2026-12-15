@@ -6,7 +6,7 @@ import { scanLibrary, AuthError } from './drive.js';
 import { netType, onNetChange, localIds, removeLocal, removeAllLocal, requestPersist, downloads, onDownloads, enqueue, cancelDownload } from './storage.js';
 import { syncNow, scheduleSync, onSynced, getPref, setPref } from './sync.js';
 import { dayKey, toast, markThemeSeg } from './ui.js';
-import { loadArticles, deleteArticle, restoreArticle, isPodcast } from './articles.js';
+import { loadArticles, deleteArticle, restoreArticle, isPodcast, withArticles } from './articles.js';
 import { loadHighlights } from './highlights.js';
 import { loadPaper, savePaperBook, deletePaperBook, pickGeminiModels } from './paper.js';
 import { loadRatings } from './ratings.js';
@@ -247,11 +247,11 @@ function deviceName() {
   return 'Thiết bị khác';
 }
 
-// Phút đọc theo ngày & streak
+// Phút đọc theo ngày & streak. v1.34.0: gồm cả phút Substack (bài 3′, đoạn hay 1′); streak cần ≥ 5 phút/ngày.
 function dailyMinutes() {
   const m = new Map();
-  for (const s of S.sessions) {
-    if ((s.activeSec || 0) < CONFIG.minSessionSec) continue;
+  for (const s of withArticles(S.sessions, S.articles)) {
+    if (s.deleted || (s.activeSec || 0) < CONFIG.minSessionSec) continue;
     const k = dayKey(s.start);
     m.set(k, (m.get(k) || 0) + s.activeSec / 60);
   }
@@ -260,11 +260,12 @@ function dailyMinutes() {
 
 function streakInfo() {
   const m = dailyMinutes();
+  const ok = (k) => (m.get(k) || 0) >= CONFIG.streakMin;
   const today = new Date();
   let streak = 0;
   const d = new Date(today);
-  if (!m.has(dayKey(d))) d.setDate(d.getDate() - 1); // hôm nay chưa đọc thì tính đến hôm qua
-  while (m.has(dayKey(d))) { streak += 1; d.setDate(d.getDate() - 1); }
+  if (!ok(dayKey(d))) d.setDate(d.getDate() - 1); // hôm nay chưa đủ 5 phút thì tính đến hôm qua
+  while (ok(dayKey(d))) { streak += 1; d.setDate(d.getDate() - 1); }
   const days = [];
   for (let i = 13; i >= 0; i -= 1) {
     const x = new Date(today);

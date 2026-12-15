@@ -560,6 +560,7 @@ def test_ui_v119(ctx):
       await db.set('progress', 'v1', { page: 40, last: 40, total: 40, finished: true, updatedAt: now - 9e5 });
       await db.set('progress', 'v2', { page: 20, last: 20, total: 40, updatedAt: now });
       const y = now - 864e5; await db.set('sessions', null, { id: 's1', bookId: 'v2', start: y, end: y + 18e5, activeSec: 1800, kind: 'pdf' });
+      await db.set('kv', 'articles', {}); // v1.34.0: bài viết các test trước lưu hôm nay sẽ tính phút đọc, xoá để giữ "hôm nay chưa đọc"
     })()""")
     pg.evaluate("localStorage.setItem('libView', 'list')")
     pg.goto(f'{BASE}/index.html#/'); pg.reload(); pg.wait_for_timeout(2000)
@@ -1186,6 +1187,53 @@ def test_dna(b):
     ctx.close()
 
 
+def test_substack_minutes(b):
+    """v1.34.0: bài Substack tính 3 phút (ngày lưu bài), đoạn hay 1 phút (ngày lưu đoạn); podcast/bài xoá không tính; streak cần ≥ 5 phút/ngày."""
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx.add_init_script(FAKE_SPEECH)
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'substack: {e}'))
+    pg.goto(f'{BASE}/index.html#/stats'); pg.wait_for_timeout(1000)
+    res = pg.evaluate("""(async () => { const { articleSessions, withArticles } = await import('/js/articles.js'); const { computeStats } = await import('/js/stats.js');
+      const { computeDna } = await import('/js/dna.js'); const D = 864e5;
+      const base = new Date(); base.setHours(0, 0, 0, 0); const now = new Date(base.getTime() + 23 * 3600e3);
+      const at = (d, h) => base.getTime() - d * D + h * 3600e3;
+      const arts = {
+        a1: { id: 'a1', title: 'A1', readAt: at(0, 9), quotes: [{ id: 'q1', text: 'x', createdAt: at(0, 9.1) }, { id: 'q2', text: 'y', createdAt: at(1, 21) }] },
+        a2: { id: 'a2', title: 'A2', readAt: at(1, 7) },
+        p1: { id: 'p1', kind: 'podcast', readAt: at(0, 8), minutes: 30, quotes: [{ id: 'pq', text: 'z', createdAt: at(0, 8) }] },
+        dz: { id: 'dz', deleted: true, readAt: at(0, 8) },
+        a3: { id: 'a3', title: 'A3', readAt: at(2, 10) },
+      };
+      const v = articleSessions(arts);
+      const sessions = [{ id: 'b1', bookId: 'k', genre: 'Kiếm hiệp', start: at(2, 20), end: at(2, 20) + 3 * 60e3, activeSec: 180 }];
+      const st = computeStats({ sessions: withArticles(sessions, arts), progress: {}, books: [], articles: arts, period: 'week', now });
+      const day = (d) => Math.round(st.daily.get(new Date(at(d, 12)).toISOString().slice(0, 10)) ?? -1);
+      const dk = (await import('/js/ui.js')).dayKey;
+      const daily = [0, 1, 2].map((d) => Math.round(st.daily.get(dk(at(d, 12))) || 0));
+      const dna = computeDna({ sessions: withArticles(sessions, arts), progress: {}, paper: {}, range: { start: now - 10 * D, end: +now }, now: +now });
+      return { n: v.length, mins: v.map((x) => x.activeSec / 60).sort().join(','), daily, streak: st.streak, longest: st.longest,
+        genres: st.genreList.map((g) => g.name), last: st.last?.id || null, need: dna.n };
+    })()""")
+    check('Substack: bài 3′ + đoạn hay 1′, bỏ podcast và bài đã xoá', res['n'] == 5 and res['mins'] == '1,1,3,3,3', str(res))
+    check('Substack: phút ghi đúng ngày lưu bài / ngày lưu đoạn', res['daily'] == [4, 4, 6], str(res['daily']))
+    check('Streak: ngày dưới 5 phút không tính (hôm nay 4′, hôm qua 4′, hôm kia 6′)', res['streak'] == 0 and res['longest'] == 1, str(res))
+    check('Substack: hiện thành thể loại "Bài viết", "đọc gần nhất" vẫn là phiên sách thật', 'Bài viết' in res['genres'] and res['last'] == 'b1', str(res))
+    check('Substack: phiên ảo tính vào số phiên Nếp đọc', res['need'] == 6, str(res['need']))
+    # Màn Thống kê: lưu 1 bài + 2 đoạn hôm nay (5′) -> đủ streak hôm nay, không cảnh báo
+    pg.evaluate("""(async () => { const { db } = await import('/js/db.js'); const t = Date.now() - 60e3;
+      await db.set('kv', 'articles', { u: { id: 'u', url: 'https://x.substack.com/p/a', title: 'Bài thử', source: 'x', tags: [], readAt: t, updatedAt: t,
+        quotes: [{ id: 'q1', text: 'một', createdAt: t }, { id: 'q2', text: 'hai', createdAt: t }] } }); })()""")
+    pg.reload(); pg.wait_for_timeout(1200)
+    kpi = pg.text_content('.kpis')
+    check('Thống kê: 5′ Substack hôm nay = streak 1, giờ đọc 5 phút, 3 phiên', kpi.split('ngày streak')[0].strip().endswith('1') and '5phút' in kpi.replace(' ', '') and '3phiên' in kpi.replace(' ', ''), kpi[:160])
+    check('Thống kê: không cảnh báo streak khi đã đủ 5 phút', not pg.is_visible('.streak-warn'))
+    check('Thống kê: ghi chú cách tính bài viết', '3 phút' in pg.text_content('[aria-label="Bài viết"]'))
+    pg.evaluate("document.querySelector('.kpis').scrollIntoView()")
+    pg.screenshot(path='/tmp/v134_stats.png', full_page=False)
+    ctx.close()
+
+
 GEM = {'prompts': []}
 
 
@@ -1283,6 +1331,7 @@ with sync_playwright() as p:
     test_groups(b)
     test_smart(b)
     test_dna(b)
+    test_substack_minutes(b)
     test_recap(b)
     test_spread(b)
     test_crop(b)

@@ -43,6 +43,12 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - **Cài đặt → Nhật ký đọc cho Claude Duet**: công tắc tự ghi (mặc định bật, đồng bộ giữa các máy), **Ghi ngay**, **Copy nhật ký** (dán tay khi chưa ghi được), **Mở file trên Drive**.
 - Mã: `js/readlog.js` (`buildLog` thuần, kiểm thử được).
 
+## Phút Substack & streak 5 phút (v1.34.0)
+- Bài Substack (bài viết, không gồm podcast) là **proxy thời gian đọc**: mỗi bài **3 phút** ở ngày lưu bài, mỗi đoạn hay **1 phút** ở ngày lưu đoạn. Cấu hình: `CONFIG.articleMin`, `CONFIG.quoteMin`.
+- Phút này tính như phiên đọc ở mọi chỗ: giờ đọc, số phiên, heatmap, ống 7 ngày/14 ngày, thể loại "Bài viết", Nếp đọc (khung giờ theo giờ lưu, kênh **Substack**). Không vào nhịp hoàn thành/tỷ lệ treo và không làm "Đọc gần nhất".
+- Phiên Substack là **phiên ảo** (`articleSessions()` trong `js/articles.js`), sinh lại mỗi lần tính, không lưu vào `sessions` và không đồng bộ. Tính lùi cho mọi bài cũ.
+- **Streak**: một ngày phải có tổng từ **5 phút** (mọi kênh) mới tính (`CONFIG.streakMin`); áp cho cả lịch sử nên "dài nhất" có thể giảm.
+
 ## Tóm tắt tới đây (v1.33.0)
 - Sách chữ (PDF chế độ Sách chữ có lớp chữ, EPUB/MOBI/PRC/AZW3): nút **Tóm tắt tới đây** trong bảng ⋯ (PDF) hoặc Aa (EPUB). Truyện tranh, CBZ, PDF scan không có.
 - **Chống spoil**: chỉ gửi chữ từ đầu sách tới chỗ đang hiện (PDF: tới trang cuối đang hiện, đã bỏ số trang/tiêu đề lặp; EPUB: các chương trước lấy trọn, chương đang mở chỉ tới chỗ đang hiện). Lời nhắc cấm Gemini dùng hiểu biết có sẵn về tác phẩm. Với truyện nổi tiếng vẫn có rủi ro, app ghi rõ dưới bản tóm tắt.

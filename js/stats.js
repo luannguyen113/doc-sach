@@ -1,5 +1,6 @@
 // Màn Thống kê (P2): số liệu theo kỳ, so với cùng kỳ, heatmap 16 tuần, theo thể loại, theo bộ/cuốn, bài viết.
-// Chỉ tính phiên đọc hợp lệ (≥ 1 phút). Bài viết không tính vào streak.
+// Chỉ tính phiên đọc hợp lệ (≥ 1 phút). v1.34.0: bài Substack vào đây dưới dạng phiên ảo (kind 'article':
+// bài 3′, đoạn hay 1′), tính vào giờ đọc, số phiên, heatmap, thể loại "Bài viết" và streak. Streak cần ≥ 5 phút/ngày.
 // Nghe sách (listenSec trong phiên) đã nằm trong giờ đọc và streak; chỉ hiện thêm phần nghe riêng.
 import { CONFIG } from './config.js';
 import { esc, dayKey, fmtTime } from './ui.js';
@@ -25,7 +26,7 @@ export function periodRange(kind, now = new Date()) {
   return { start: +start, end: +now, prevStart: +prevStart, prevEnd: +prevStart + elapsed };
 }
 
-const valid = (s) => (s.activeSec || 0) >= CONFIG.minSessionSec;
+const valid = (s) => !s.deleted && (s.activeSec || 0) >= CONFIG.minSessionSec;
 const inRange = (t, a, b) => t >= a && t < b;
 
 function sumWindow(sessions, a, b) {
@@ -44,14 +45,15 @@ export function computeStats({ sessions, progress, books, articles, paper = {}, 
   // Ngày & streak
   const daily = new Map();
   for (const s of ss) { const k = dayKey(s.start); daily.set(k, (daily.get(k) || 0) + s.activeSec / 60); }
+  const ok = (k) => (daily.get(k) || 0) >= CONFIG.streakMin;
   const d = new Date(now);
-  if (!daily.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  if (!ok(dayKey(d))) d.setDate(d.getDate() - 1);
   let streak = 0;
-  while (daily.has(dayKey(d))) { streak += 1; d.setDate(d.getDate() - 1); }
+  while (ok(dayKey(d))) { streak += 1; d.setDate(d.getDate() - 1); }
   let longest = 0;
   let run = 0;
   let prevDay = null;
-  for (const k of [...daily.keys()].sort()) {
+  for (const k of [...daily.keys()].filter(ok).sort()) {
     const t = new Date(`${k}T00:00:00`);
     run = prevDay && Math.round((t - prevDay) / 864e5) === 1 ? run + 1 : 1;
     longest = Math.max(longest, run);
@@ -104,7 +106,7 @@ export function computeStats({ sessions, progress, books, articles, paper = {}, 
   }
 
   // Bài viết trong kỳ
-  // Podcast nằm chung danh sách Bài viết nhưng thống kê riêng; cả hai đều không tính vào streak.
+  // Podcast nằm chung danh sách Bài viết nhưng thống kê riêng, không tính vào streak/giờ đọc. Phút bài viết đã nằm trong phiên ảo ở trên.
   const inWin = (a, x, y) => !a.deleted && inRange(a.readAt, x, y);
   const allArt = Object.values(articles || {});
   const arts = allArt.filter((a) => a.kind !== 'podcast' && inWin(a, r.start, r.end + 1));
@@ -124,7 +126,8 @@ export function computeStats({ sessions, progress, books, articles, paper = {}, 
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'vi'));
   };
 
-  const last = ss.length ? ss.reduce((a, b) => (a.end > b.end ? a : b)) : null;
+  const real = ss.filter((s) => !s.virtual);
+  const last = real.length ? real.reduce((a, b) => (a.end > b.end ? a : b)) : null;
   return {
     period, r, cur, prev, streak, longest, completed, genreList, cells, daily,
     arts: arts.length, prevArts: prevArts.length,
@@ -164,17 +167,18 @@ function weekTubesHtml(st, cont) {
   }
   const max = Math.max(60, ...days.map((x) => x.min));
   const total = days.reduce((a, x) => a + x.min, 0);
-  const active = days.filter((x) => x.min > 0).length;
-  const todayRead = days[6].min > 0 || st.daily?.has(days[6].k);
+  const active = days.filter((x) => (st.daily?.get(x.k) || 0) >= CONFIG.streakMin).length;
+  const todayMin = st.daily?.get(days[6].k) || 0;
+  const todayRead = todayMin >= CONFIG.streakMin;
   const warn = !todayRead && st.streak > 0
-    ? `<div class="banner warn streak-warn" role="status"><div><strong>Hôm nay chưa đọc phút nào</strong><br><span class="muted sm">Streak ${st.streak} ngày sẽ đứt lúc 0:00 nếu không có phiên đọc hoặc nghe.</span></div>${cont ? `<a class="btn primary" href="${cont.href}">Đọc tiếp ${esc(cont.title)}</a>` : ''}</div>`
+    ? `<div class="banner warn streak-warn" role="status"><div><strong>${todayMin > 0 ? `Hôm nay mới ${Math.round(todayMin)}/${CONFIG.streakMin} phút` : 'Hôm nay chưa đọc phút nào'}</strong><br><span class="muted sm">Streak ${st.streak} ngày sẽ đứt lúc 0:00 nếu hôm nay chưa đủ ${CONFIG.streakMin} phút (đọc, nghe, sách giấy hoặc Substack).</span></div>${cont ? `<a class="btn primary" href="${cont.href}">Đọc tiếp ${esc(cont.title)}</a>` : ''}</div>`
     : '';
   const fmt = total >= 60 ? `${nf1(total / 60)} giờ` : `${total} phút`;
   return `${warn}
     <section class="card glass week" aria-label="Phút đọc 7 ngày gần nhất">
       <div class="streak-head"><div><span class="big tnum">${fmt}</span> <span class="muted sm">7 ngày gần nhất (ô viền đứt là hôm nay)</span></div></div>
       <div class="tubes">${days.map((x) => `<div class="tube-col${x.today ? ' today' : ''}"><span class="tnum xs">${x.min}′</span><i class="tube" style="--h:${Math.round((x.min / max) * 100)}%" title="${x.k}: ${x.min} phút"></i><span class="muted xs">${x.label}</span></div>`).join('')}</div>
-      <p class="read">Có đọc ${active}/7 ngày -> ${active === 7 ? 'đủ cả tuần.' : todayRead ? 'giữ nhịp tốt.' : 'đọc hôm nay để giữ streak.'}</p>
+      <p class="read">Đủ ${CONFIG.streakMin} phút ${active}/7 ngày -> ${active === 7 ? 'đủ cả tuần.' : todayRead ? 'giữ nhịp tốt.' : 'đọc hôm nay để giữ streak.'}</p>
     </section>`;
 }
 
@@ -229,7 +233,7 @@ export function renderStatsHtml(st, { readingRows, cont, dna = '' }) {
     <main class="main stats">
       ${weekTubesHtml(st, cont)}
       <section class="kpis" aria-label="Chỉ số chính">
-        <div class="card kpi"><span class="big tnum">${st.streak}</span><span class="muted xs">ngày streak · dài nhất ${st.longest}</span></div>
+        <div class="card kpi"><span class="big tnum">${st.streak}</span><span class="muted xs">ngày streak (≥ ${CONFIG.streakMin}′/ngày) · dài nhất ${st.longest}</span></div>
         <div class="card kpi"><span class="big tnum">${dur.num}</span><span class="muted xs">${dur.unit} đọc · ${P.label.toLowerCase()}</span></div>
         ${st.cur.listenMin >= 1 || st.prev.listenMin >= 1 ? `<div class="card kpi"><span class="big tnum">${lis.num}</span><span class="muted xs">${lis.unit} nghe sách · đã gồm trong giờ đọc</span></div>` : ''}
         <div class="card kpi"><span class="big tnum">${st.cur.count}</span><span class="muted xs">phiên · TB ${avg} phút</span></div>
@@ -266,7 +270,7 @@ export function renderStatsHtml(st, { readingRows, cont, dna = '' }) {
               <div><p class="muted xs">Theo nguồn</p><ul class="rank">${list(st.bySource)}</ul></div>
             </div>
             <p class="read">${st.arts} bài. ${artCmp}</p>` : '<p class="muted sm">Chưa có bài viết nào trong kỳ này.</p>'}
-          <p class="muted xs">Bài viết không tính vào streak vì app không đo được thời gian đọc trong Substack.</p>
+          <p class="muted xs">Bài viết tính như phiên đọc: mỗi bài ${CONFIG.articleMin} phút (ngày lưu bài), mỗi đoạn hay ${CONFIG.quoteMin} phút (ngày lưu đoạn). Đây là ước lượng, không phải thời gian đọc thật.</p>
         </section>
         ${st.pods ? `
         <section class="card" aria-label="Podcast">

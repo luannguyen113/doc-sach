@@ -1,6 +1,7 @@
 // Bài viết đã đọc (Substack & web): lưu, gắn tag, xoá. Đồng bộ qua sync.js (khoá 'articles' trong kv).
 // Xoá = đánh dấu deleted + updatedAt, để máy khác cũng xoá theo khi đồng bộ.
 import { db } from './db.js';
+import { CONFIG } from './config.js';
 import { scheduleSync } from './sync.js';
 
 const TRACKING = /^(utm_|r$|s$|ref$|fbclid$|gclid$|triedRedirect$|publication_id$|post_id$|isFreemail$|token$)/;
@@ -218,6 +219,23 @@ export async function restoreArticle(rec) {
 export function activeList(map) {
   return Object.values(map).filter((a) => !a.deleted).sort((a, b) => b.readAt - a.readAt);
 }
+
+// v1.34.0: phiên ảo cho bài Substack (không lưu, không đồng bộ, sinh lại mỗi lần tính).
+// Mỗi bài (không phải podcast) = 1 phiên articleMin phút ở ngày lưu bài; mỗi đoạn hay = 1 phiên quoteMin phút ở ngày lưu đoạn.
+export function articleSessions(map) {
+  const out = [];
+  const mk = (id, a, t, min, sub) => ({
+    id, kind: 'article', sub, bookId: `art:${a.id}`, title: a.title || a.url || '', genre: 'Bài viết',
+    start: t, end: t + min * 60e3, activeSec: min * 60, pages: 0, device: 'Substack', virtual: true,
+  });
+  for (const a of Object.values(map || {})) {
+    if (!a || a.deleted || a.kind === 'podcast' || !a.readAt) continue;
+    out.push(mk(`art:${a.id}`, a, a.readAt, CONFIG.articleMin, 'article'));
+    for (const q of a.quotes || []) if (q.createdAt) out.push(mk(`artq:${a.id}:${q.id}`, a, q.createdAt, CONFIG.quoteMin, 'quote'));
+  }
+  return out;
+}
+export const withArticles = (sessions, articles) => [...sessions, ...articleSessions(articles)];
 
 export const isPodcast = (a) => a?.kind === 'podcast';
 

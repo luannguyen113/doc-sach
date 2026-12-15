@@ -677,6 +677,7 @@ details.grp[open] > summary svg { transform: rotate(180deg); }
 .dna-stack .c1, .dna-legend .c1 { background: var(--accent); }
 .dna-stack .c2, .dna-legend .c2 { background: color-mix(in srgb, var(--accent) 50%, var(--surface)); }
 .dna-stack .c3, .dna-legend .c3 { background: color-mix(in srgb, var(--text) 35%, var(--surface)); }
+.dna-stack .c4, .dna-legend .c4 { background: color-mix(in srgb, var(--text) 15%, var(--surface)); }
 .dna-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0 0; color: var(--muted); }
 .dna-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
 

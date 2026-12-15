@@ -7,6 +7,7 @@ import { lastSyncAt, getPref, setPref } from './sync.js';
 import { esc, icon, fmtMB, fmtTime, toast, themeSegHtml, markThemeSeg } from './ui.js';
 import { computeStats, renderStatsHtml } from './stats.js';
 import { computeDna, dnaHtml } from './dna.js';
+import { withArticles } from './articles.js';
 import { activePaper, paperTitle } from './paper.js';
 import { loadBookmarks, addBookmark, deleteBookmarks, bookmarksOf } from './bookmarks.js';
 import { hasWall, wallUrl, wallLevel, LEVELS as WALL_LEVELS } from './wallpaper.js';
@@ -22,8 +23,9 @@ import { sessListen, deviceName } from './app.js';
 
 // ---------------- Màn Thống kê ----------------
 function renderStats() {
+  const all = withArticles(S.sessions, S.articles); // v1.34.0: phút Substack tính như phiên đọc
   const st = computeStats({
-    sessions: S.sessions, progress: S.progress, books: S.books, articles: S.articles, paper: S.paper, period: S.statsPeriod,
+    sessions: all, progress: S.progress, books: S.books, articles: S.articles, paper: S.paper, period: S.statsPeriod,
   });
   // Đang đọc: gom theo bộ, mới nhất ở trên.
   const reading = S.books
@@ -55,7 +57,7 @@ function renderStats() {
   }
   const cb = continueBook();
   const cont = cb ? { href: `#/read/${encodeURIComponent(cb.id)}`, title: displayTitle(cb) } : null;
-  app.innerHTML = `<div class="page wide">${renderStatsHtml(st, { readingRows: rows.join(''), cont, dna: dnaHtml(computeDna({ sessions: S.sessions, progress: S.progress, paper: S.paper, range: st.r }), { week: 'tuần này', month: 'tháng này', year: 'năm nay' }[S.statsPeriod]) })}${nav('stats')}</div>`;
+  app.innerHTML = `<div class="page wide">${renderStatsHtml(st, { readingRows: rows.join(''), cont, dna: dnaHtml(computeDna({ sessions: all, progress: S.progress, paper: S.paper, range: st.r }), { week: 'tuần này', month: 'tháng này', year: 'năm nay' }[S.statsPeriod]) })}${nav('stats')}</div>`;
 }
 
 // ---------------- Màn Cài đặt ----------------

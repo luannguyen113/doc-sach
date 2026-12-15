@@ -37,6 +37,7 @@ export function portrait(d) {
   if (d.topGenre) tags.push(d.topGenre.share >= 0.5 ? `nghiêng ${d.topGenre.name.toLowerCase()}` : 'đa thể loại');
   if (d.channel.listen >= 0.4) tags.push('nghe nhiều');
   if (d.channel.paper >= 0.4) tags.push('chuộng sách giấy');
+  if ((d.channel.article || 0) >= 0.4) tags.push('đọc nhiều Substack');
   return tags;
 }
 
@@ -68,14 +69,16 @@ export function computeDna({ sessions, progress = {}, paper = {}, range, now = D
   out.weekdays = WD.map((label) => ({ label, min: 0 }));
   for (const s of list) out.weekdays[(new Date(s.start).getDay() + 6) % 7].min += minOf(s);
   // D4: nghe nằm trong phiên màn hình (listenSec); sách giấy là phiên kind 'paper'; còn lại là đọc bằng mắt trên màn hình.
-  let paperMin = 0; let listenMin = 0; let total = 0;
+  // v1.34.0: thêm kênh Substack (phiên ảo kind 'article').
+  let paperMin = 0; let listenMin = 0; let articleMin = 0; let total = 0;
   for (const s of list) {
     const m = minOf(s);
     total += m;
     if (s.kind === 'paper') paperMin += m;
+    else if (s.kind === 'article') articleMin += m;
     else listenMin += Math.min(s.listenSec || 0, s.activeSec) / 60;
   }
-  out.channel = { paper: paperMin / total, listen: listenMin / total, screen: (total - paperMin - listenMin) / total, total };
+  out.channel = { paper: paperMin / total, listen: listenMin / total, article: articleMin / total, screen: (total - paperMin - listenMin - articleMin) / total, total };
   // Thể loại nổi bật (cho chân dung)
   const g = new Map();
   for (const s of list) g.set(s.genre || 'Khác', (g.get(s.genre || 'Khác') || 0) + minOf(s));
@@ -86,6 +89,7 @@ export function computeDna({ sessions, progress = {}, paper = {}, range, now = D
   const first = new Map();
   const lastTs = new Map();
   for (const s of all) {
+    if (s.kind === 'article') continue; // bài viết không có "đọc xong", không vào nhịp hoàn thành/tỷ lệ treo
     if (!first.has(s.bookId) || s.start < first.get(s.bookId)) first.set(s.bookId, s.start);
     lastTs.set(s.bookId, Math.max(lastTs.get(s.bookId) || 0, s.end || s.start));
   }
@@ -139,7 +143,7 @@ export function dnaHtml(d, periodLabel) {
   const wdTop = [...d.weekdays].sort((a, b) => b.min - a.min)[0];
   const wdLow = [...d.weekdays].sort((a, b) => a.min - b.min)[0];
   const ch = d.channel;
-  const chRead = ch.listen + ch.paper < 0.2 ? 'đọc bằng mắt trên màn hình vẫn là chính' : ch.listen >= ch.paper ? 'nghe đã thành một kênh đọc đáng kể' : 'sách giấy chiếm phần đáng kể';
+  const chRead = ch.article >= 0.4 ? 'Substack chiếm phần lớn thời gian đọc' : ch.listen + ch.paper + ch.article < 0.2 ? 'đọc bằng mắt trên màn hình vẫn là chính' : ch.listen >= ch.paper ? 'nghe đã thành một kênh đọc đáng kể' : 'sách giấy chiếm phần đáng kể';
   const st = d.started;
   const paceRead = d.pace.n ? `Trung vị ${d.pace.days} ngày từ lần mở đầu tới khi xong (${d.pace.n} tập/cuốn xong trong kỳ).` : 'Chưa có tập/cuốn nào xong trong kỳ.';
   const hungRead = st.n >= 3 ? `Bắt đầu ${st.n} tập/cuốn trong kỳ: ${st.finished} đã xong, ${st.hung} đang treo (${pctS(st.hung / st.n)}) -> ${st.hung / st.n >= 0.3 ? 'nhiều cuốn bị bỏ giữa chừng, xem kệ ✦ Bỏ quên' : 'ít bỏ dở'}.` : '';
@@ -151,12 +155,12 @@ export function dnaHtml(d, periodLabel) {
       <div><h3 class="dna-h">Độ dài phiên</h3>${hbars(d.lens.map((l) => ({ label: l.label, v: l.count, top: l === lenTop })), (v) => `${v} phiên`)}<p class="read">Trung vị ${d.medianMin} phút/phiên, nhiều nhất nhóm ${lenTop.label} -> ${d.medianMin >= 30 ? 'quen đọc sâu một mạch' : d.medianMin <= 10 ? 'đọc tranh thủ, nhiều phiên ngắn' : 'phiên vừa phải'}.</p></div>
       <div><h3 class="dna-h">Ngày trong tuần</h3>${hbars(d.weekdays.map((w) => ({ label: w.label, v: w.min, top: w === wdTop })), fmtMin)}<p class="read">${wdTop.label} đọc nhiều nhất (${fmtMin(wdTop.min)}), ${wdLow.label} ít nhất (${fmtMin(wdLow.min)}).</p></div>
       <div><h3 class="dna-h">Kênh đọc</h3>
-        <div class="dna-stack" role="img" aria-label="Màn hình ${pctS(ch.screen)}, nghe ${pctS(ch.listen)}, sách giấy ${pctS(ch.paper)}"><i class="c1" style="width:${ch.screen * 100}%"></i><i class="c2" style="width:${ch.listen * 100}%"></i><i class="c3" style="width:${ch.paper * 100}%"></i></div>
-        <p class="dna-legend xs"><span><i class="c1"></i>Màn hình ${pctS(ch.screen)}</span><span><i class="c2"></i>Nghe ${pctS(ch.listen)}</span><span><i class="c3"></i>Sách giấy ${pctS(ch.paper)}</span></p>
+        <div class="dna-stack" role="img" aria-label="Màn hình ${pctS(ch.screen)}, nghe ${pctS(ch.listen)}, sách giấy ${pctS(ch.paper)}, Substack ${pctS(ch.article)}"><i class="c1" style="width:${ch.screen * 100}%"></i><i class="c2" style="width:${ch.listen * 100}%"></i><i class="c3" style="width:${ch.paper * 100}%"></i><i class="c4" style="width:${ch.article * 100}%"></i></div>
+        <p class="dna-legend xs"><span><i class="c1"></i>Màn hình ${pctS(ch.screen)}</span><span><i class="c2"></i>Nghe ${pctS(ch.listen)}</span><span><i class="c3"></i>Sách giấy ${pctS(ch.paper)}</span><span><i class="c4"></i>Substack ${pctS(ch.article)}</span></p>
         <p class="read">Tổng ${fmtMin(ch.total)} -> ${chRead}.</p>
         <h3 class="dna-h">Nhịp hoàn thành</h3><p class="read">${paceRead}</p>${hungRead ? `<p class="read">${hungRead}</p>` : ''}
       </div>
     </div>
-    <p class="muted xs">Khung giờ tính theo giờ bắt đầu phiên và không gồm sách giấy (chỉ có giờ ghi lần đọc). Chân dung do app gán theo ngưỡng cố định, không dùng AI.</p>
+    <p class="muted xs">Khung giờ tính theo giờ bắt đầu phiên và không gồm sách giấy (chỉ có giờ ghi lần đọc). Substack tính theo giờ lưu bài/đoạn hay: bài 3′, đoạn 1′. Chân dung do app gán theo ngưỡng cố định, không dùng AI.</p>
   </section>`;
 }
