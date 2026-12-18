@@ -49,6 +49,12 @@ App đọc sách cá nhân (PWA): PDF, EPUB, MOBI, PRC, AZW3. Sách lấy từ G
 - Phiên Substack là **phiên ảo** (`articleSessions()` trong `js/articles.js`), sinh lại mỗi lần tính, không lưu vào `sessions` và không đồng bộ. Tính lùi cho mọi bài cũ.
 - **Streak**: một ngày phải có tổng từ **5 phút** (mọi kênh) mới tính (`CONFIG.streakMin`); áp cho cả lịch sử nên "dài nhất" có thể giảm.
 
+## Chia sẻ bài & đoạn hay ra app chat (v1.35.0)
+- Thẻ bài/tập podcast có nút **Chia sẻ** (giữa nút sửa và nút xoá). Hộp Chia sẻ: tick đoạn hay muốn gửi (mặc định chọn hết, có Chọn hết/Bỏ chọn hết), xem trước nội dung, rồi **Chia sẻ** (bảng Chia sẻ của máy: Zalo, Messenger, Telegram…) hoặc **Sao chép**. Máy không có bảng Chia sẻ thì chỉ còn Sao chép.
+- Nội dung: mỗi đoạn `❝ …` (podcast thêm `(phút mm:ss)`), rồi `— tiêu đề`, `(nguồn · Substack)` hoặc `(🎧 chương trình)`, link đã làm sạch. Tất cả gửi trong một khối `text`, không tách `url` (vài app chat chỉ giữ link).
+- Không gửi ghi chú của đoạn và điều tâm đắc. Bài chưa có đoạn hay thì gửi tiêu đề + link.
+- Mã: `shareText()` thuần trong `js/articles.js`; hộp `openShareSheet()` trong `js/app-notes.js`.
+
 ## Tóm tắt tới đây (v1.33.0)
 - Sách chữ (PDF chế độ Sách chữ có lớp chữ, EPUB/MOBI/PRC/AZW3): nút **Tóm tắt tới đây** trong bảng ⋯ (PDF) hoặc Aa (EPUB). Truyện tranh, CBZ, PDF scan không có.
 - **Chống spoil**: chỉ gửi chữ từ đầu sách tới chỗ đang hiện (PDF: tới trang cuối đang hiện, đã bỏ số trang/tiêu đề lặp; EPUB: các chương trước lấy trọn, chương đang mở chỉ tới chỗ đang hiện). Lời nhắc cấm Gemini dùng hiểu biết có sẵn về tác phẩm. Với truyện nổi tiếng vẫn có rủi ro, app ghi rõ dưới bản tóm tắt.

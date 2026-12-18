@@ -2,7 +2,7 @@
 import { netType } from './storage.js';
 import { scheduleSync } from './sync.js';
 import { esc, icon, toast } from './ui.js';
-import { loadArticles, upsertArticle, activeList, tagCounts, extractUrl, cleanUrl, titleFromUrl, normTag, isPodcastUrl, isPodcast, showNames, splitShared, linkTime, parseClock, fmtClock, saveQuote, deleteQuote, restoreQuote, allQuotes } from './articles.js';
+import { loadArticles, upsertArticle, activeList, tagCounts, extractUrl, cleanUrl, titleFromUrl, normTag, isPodcastUrl, isPodcast, showNames, splitShared, linkTime, parseClock, fmtClock, saveQuote, deleteQuote, restoreQuote, allQuotes, shareText } from './articles.js';
 import { spotifyOembed, readPodcastPage } from './podcast.js';
 import { loadHighlights, saveHighlight, deleteHighlight, restoreHighlight, activeHighlights, groupByBook } from './highlights.js';
 import { paperTitle, shrinkImage, readPageText, splitSentences } from './paper.js';
@@ -113,6 +113,7 @@ function artListHtml() {
         <div class="art-actions">
           <button type="button" class="icon-btn sm" data-action="q-add" data-id="${esc(a.id)}" aria-label="Thêm đoạn hay">${icon('plus', 18)}</button>
           <button type="button" class="icon-btn sm" data-action="art-edit" data-id="${esc(a.id)}" aria-label="Sửa tiêu đề, tag và điều tâm đắc">${icon('edit', 18)}</button>
+          <button type="button" class="icon-btn sm" data-action="art-share" data-id="${esc(a.id)}" aria-label="Chia sẻ ${isPodcast(a) ? 'tập' : 'bài'} và đoạn hay">${icon('share', 18)}</button>
           <button type="button" class="icon-btn sm" data-action="art-del" data-id="${esc(a.id)}" aria-label="Xoá bài">${icon('trash', 18)}</button>
         </div>
       </div>
@@ -414,6 +415,79 @@ async function autoPaste(el, a) {
     hint.textContent = 'Đã tự điền đoạn vừa Copy — kiểm tra rồi bấm Lưu.';
     el.closest('.q-field')?.after(hint);
   } catch { /* trình duyệt không hỗ trợ: dùng nút Dán */ }
+}
+
+// Hộp Chia sẻ (v1.35.0): tick đoạn hay muốn gửi (mặc định chọn hết), xem trước, rồi mở bảng Chia sẻ
+// của máy (Zalo, Messenger…) hoặc sao chép. Máy không có bảng Chia sẻ thì chỉ còn nút Sao chép.
+function openShareSheet(articleId) {
+  const a = S.articles[articleId];
+  if (!a || a.deleted) return;
+  const pod = isPodcast(a);
+  const qs = a.quotes || [];
+  const canShare = typeof navigator.share === 'function';
+  document.querySelector('dialog.sheet')?.remove();
+  const dlg = document.createElement('dialog');
+  dlg.className = 'sheet share-sheet';
+  dlg.setAttribute('aria-label', 'Chia sẻ');
+  dlg.innerHTML = `
+    <form method="dialog" class="sheet-body">
+      <h2 class="sheet-title">Chia sẻ</h2>
+      <p class="muted xs">${pod ? '🎧 ' : ''}<strong>${esc(a.title)}</strong> · ${esc(a.source)}</p>
+      ${qs.length ? `
+      <div class="sh-head">
+        <span class="sm">Chọn đoạn hay để gửi · <span class="tnum" data-x="count"></span></span>
+        <button type="button" class="btn ghost sm" data-x="all"></button>
+      </div>
+      <ul class="sh-list">${qs.map((q) => `
+        <li><label class="sh-q">
+          <input type="checkbox" data-q="${esc(q.id)}" checked>
+          <span class="sh-q-text">${esc(q.text)}${q.sec != null ? ` <span class="muted xs tnum">· phút ${fmtClock(q.sec)}</span>` : ''}</span>
+        </label></li>`).join('')}
+      </ul>` : `<p class="muted sm">${pod ? 'Tập' : 'Bài'} này chưa có đoạn hay, sẽ gửi tiêu đề và link.</p>`}
+      <p class="sm sh-label">Xem trước</p>
+      <pre class="sh-preview"></pre>
+      <p class="muted xs">Không gửi kèm ghi chú và điều tâm đắc của anh.</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-x="cancel">Huỷ</button>
+        <button type="button" class="btn ${canShare ? 'ghost' : 'primary'}" data-x="copy">${icon('copy', 16)} Sao chép</button>
+        ${canShare ? `<button type="button" class="btn primary" data-x="share">${icon('share', 16)} <span data-x="share-label">Chia sẻ</span></button>` : ''}
+      </div>
+    </form>`;
+  document.body.appendChild(dlg);
+  const boxes = [...dlg.querySelectorAll('input[data-q]')];
+  const picked = () => boxes.filter((b) => b.checked).map((b) => b.dataset.q);
+  const text = () => shareText(a, picked());
+  const refresh = () => {
+    const n = picked().length;
+    dlg.querySelector('.sh-preview').textContent = text();
+    const c = dlg.querySelector('[data-x="count"]');
+    if (c) c.textContent = `${n}/${boxes.length}`;
+    const all = dlg.querySelector('[data-x="all"]');
+    if (all) all.textContent = n === boxes.length ? 'Bỏ chọn hết' : 'Chọn hết';
+    const lb = dlg.querySelector('[data-x="share-label"]');
+    if (lb) lb.textContent = n ? `Chia sẻ (${n} đoạn)` : (qs.length ? 'Chia sẻ link' : 'Chia sẻ');
+  };
+  dlg.addEventListener('change', refresh);
+  dlg.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-x="cancel"]')) return dlg.close('cancel');
+    if (e.target.closest('[data-x="all"]')) {
+      const on = picked().length !== boxes.length;
+      boxes.forEach((b) => { b.checked = on; });
+      return refresh();
+    }
+    if (e.target.closest('[data-x="copy"]')) {
+      try { await navigator.clipboard.writeText(text()); dlg.close('copy'); toast('Đã sao chép, dán vào app chat'); }
+      catch { toast('Không sao chép được trên trình duyệt này'); }
+      return;
+    }
+    if (e.target.closest('[data-x="share"]')) {
+      try { await navigator.share({ text: text() }); dlg.close('share'); }
+      catch (err) { if (err?.name !== 'AbortError') toast('Không mở được bảng Chia sẻ, thử Sao chép'); }
+    }
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  refresh();
+  dlg.showModal();
 }
 
 async function removeQuote(articleId, quoteId) {
@@ -836,4 +910,4 @@ function openQuoteBatch(bookId, files) {
   dlg.showModal();
 }
 
-export { openQuoteEditor, removeQuote, toggleQuotes, readShareParams, fmtDate, filteredArticles, notesHead, renderArticles, artListHtml, addFromInput, openArticleEditor, fillPodcast, filteredHighlights, renderHighlights, hlCardHtml, hlListHtml, openHighlightFromList, removeHighlight, onReaderSelection, openHighlightEditor, openQuoteBatch };
+export { openQuoteEditor, openShareSheet, removeQuote, toggleQuotes, readShareParams, fmtDate, filteredArticles, notesHead, renderArticles, artListHtml, addFromInput, openArticleEditor, fillPodcast, filteredHighlights, renderHighlights, hlCardHtml, hlListHtml, openHighlightFromList, removeHighlight, onReaderSelection, openHighlightEditor, openQuoteBatch };

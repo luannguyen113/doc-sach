@@ -17,7 +17,7 @@ import { FONTS, fontPref, setFont } from './fonts.js';
 import { synth as cloudSynth, listVoices, monthKey } from './cloudtts.js';
 import { bar, renderLibrary, level, normShelfOrder, openShelfSort, libView } from './app-library.js';
 import { bookById, info, runPolicy, onDownloadsChanged, onNet } from './app-model.js';
-import { openQuoteEditor, removeQuote, toggleQuotes, readShareParams, renderArticles, artListHtml, addFromInput, openArticleEditor, renderHighlights, hlListHtml, openHighlightFromList, removeHighlight, openHighlightEditor, openQuoteBatch } from './app-notes.js';
+import { openQuoteEditor, openShareSheet, removeQuote, toggleQuotes, readShareParams, renderArticles, artListHtml, addFromInput, openArticleEditor, renderHighlights, hlListHtml, openHighlightFromList, removeHighlight, openHighlightEditor, openQuoteBatch } from './app-notes.js';
 import { openBook, cleanCovers, closeReader } from './app-open.js';
 import { uploadPendingCovers, renderPaperDetail, recomputePaper, openPaperEditor, openLogDialog } from './app-paper.js';
 import { pdfTarget, paperTarget, openRatingDialog } from './app-ratings.js';
@@ -336,6 +336,7 @@ async function onClick(e) {
   }
   if (a === 'art-quotes') return toggleQuotes(el);
   if (a === 'q-add') return openQuoteEditor(id, {});
+  if (a === 'art-share') return openShareSheet(id);
   if (a === 'q-edit') { const q = S.articles[id]?.quotes?.find((x) => x.id === el.dataset.q); if (q) openQuoteEditor(id, q); return; }
   if (a === 'q-del') return removeQuote(id, el.dataset.q);
   if (a === 'art-note') { el.setAttribute('aria-expanded', String(el.getAttribute('aria-expanded') !== 'true')); return; }

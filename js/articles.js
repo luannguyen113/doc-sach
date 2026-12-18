@@ -249,3 +249,15 @@ export function tagCounts(list) {
   for (const a of list) for (const t of a.tags || []) m.set(t, (m.get(t) || 0) + 1);
   return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'vi'));
 }
+
+// Chia sẻ ra app chat (v1.35.0): đoạn hay đã chọn + tiêu đề + nguồn + link sạch, gộp hết vào một khối chữ
+// (không tách link ra riêng vì vài app chat chỉ giữ link). Không gửi ghi chú và điều tâm đắc.
+export function shareText(a, quoteIds = []) {
+  const pick = new Set(quoteIds);
+  const lines = (a.quotes || []).filter((q) => pick.has(q.id))
+    .map((q) => `❝ ${String(q.text || '').trim()}${q.sec != null ? ` (phút ${fmtClock(q.sec)})` : ''}`);
+  const pod = isPodcast(a);
+  const src = pod ? `🎧 ${a.source || ''}`.trim() : [a.source, /substack\.com/i.test(a.url || '') ? 'Substack' : ''].filter(Boolean).join(' · ');
+  const foot = [`— ${a.title || ''}`, src ? `(${src})` : '', cleanUrl(a.url) || a.url].filter(Boolean).join('\n');
+  return [...lines, foot].join('\n\n');
+}

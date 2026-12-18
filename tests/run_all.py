@@ -1234,6 +1234,56 @@ def test_substack_minutes(b):
     ctx.close()
 
 
+def test_share(b):
+    """v1.35.0: chia sẻ bài/podcast kèm đoạn hay đã tick ra app chat (bảng Chia sẻ của máy hoặc Sao chép)."""
+    ctx = b.new_context(viewport={'width': 360, 'height': 780}, service_workers='block')
+    ctx.add_init_script("window.__shared = []; navigator.share = (d) => { window.__shared.push(d); return Promise.resolve(); };")
+    ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=BASE)
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'share: {e}'))
+    pg.goto(f'{BASE}/index.html#/articles'); pg.wait_for_timeout(1000)
+    pure = pg.evaluate("""import('/js/articles.js').then((m) => {
+      const a = { url: 'https://bala.substack.com/p/record-profit?utm_source=x&r=abc', title: 'Your bank made a record profit', source: 'bala', note: 'TAM DAC RIENG',
+        quotes: [{ id: 'q1', text: ' Doan mot ', note: 'GHI CHU RIENG' }, { id: 'q2', text: 'Doan hai' }, { id: 'q3', text: 'Doan ba' }] };
+      const p = { url: 'https://open.spotify.com/episode/ep9', kind: 'podcast', title: 'Tap 9', source: 'Show X', quotes: [{ id: 'p1', text: 'Y podcast', sec: 750 }] };
+      return { two: m.shareText(a, ['q1', 'q3']), none: m.shareText(a, []), pod: m.shareText(p, ['p1']) }; })""")
+    check('Chia sẻ: ghép đoạn đã chọn + tiêu đề + nguồn + link sạch',
+          pure['two'] == '❝ Doan mot\n\n❝ Doan ba\n\n— Your bank made a record profit\n(bala · Substack)\nhttps://bala.substack.com/p/record-profit', pure['two'])
+    check('Chia sẻ: không gửi ghi chú, điều tâm đắc và mã giới thiệu', 'RIENG' not in pure['two'] and 'r=abc' not in pure['two'] and 'utm' not in pure['two'])
+    check('Chia sẻ: bỏ chọn hết thì chỉ còn tiêu đề + link', pure['none'].startswith('— Your bank'), pure['none'])
+    check('Chia sẻ: podcast có mốc phút và nhãn 🎧', pure['pod'] == '❝ Y podcast (phút 12:30)\n\n— Tap 9\n(🎧 Show X)\nhttps://open.spotify.com/episode/ep9', pure['pod'])
+    pg.evaluate("""(async () => { const { db } = await import('/js/db.js'); const t = Date.now() - 60e3;
+      await db.set('kv', 'articles', {
+        'https://bala.substack.com/p/rp': { id: 'https://bala.substack.com/p/rp', url: 'https://bala.substack.com/p/rp', title: 'Record profit', source: 'bala', tags: ['fin'], readAt: t, updatedAt: t,
+          quotes: [{ id: 'q1', text: 'Doan mot rat dai '.repeat(12), createdAt: t }, { id: 'q2', text: 'Doan hai', createdAt: t }, { id: 'q3', text: 'Doan ba', createdAt: t }] },
+        'https://z.substack.com/p/none': { id: 'https://z.substack.com/p/none', url: 'https://z.substack.com/p/none', title: 'Khong doan', source: 'z', tags: [], readAt: t - 9e5, updatedAt: t } }); })()""")
+    pg.reload(); pg.wait_for_timeout(1200)
+    pg.locator('[data-action="art-share"]').first.click(); pg.wait_for_timeout(300)
+    n = pg.evaluate("document.querySelectorAll('dialog.share-sheet input[data-q]:checked').length")
+    check('Chia sẻ: hộp mở với đủ ô tick, mặc định chọn hết', n == 3 and 'Chia sẻ (3 đoạn)' in pg.text_content('dialog.share-sheet [data-x="share"]'), str(n))
+    pg.locator('dialog.share-sheet input[data-q]').nth(0).uncheck(); pg.wait_for_timeout(100)
+    prev = pg.text_content('dialog.share-sheet .sh-preview')
+    check('Chia sẻ: bỏ tick thì xem trước và nút cập nhật', 'Doan mot' not in prev and 'Doan hai' in prev and 'Chia sẻ (2 đoạn)' in pg.text_content('dialog.share-sheet [data-x="share"]') and '2/3' in pg.text_content('dialog.share-sheet .sh-head'))
+    pg.screenshot(path='/tmp/v135_share.png')
+    pg.click('dialog.share-sheet [data-x="share"]'); pg.wait_for_timeout(300)
+    sent = pg.evaluate('window.__shared')
+    check('Chia sẻ: gửi một khối chữ (không tách url) đúng đoạn đã chọn', len(sent) == 1 and list(sent[0].keys()) == ['text'] and sent[0]['text'].startswith('❝ Doan hai\n\n❝ Doan ba') and pg.locator('dialog.share-sheet').count() == 0, str(sent)[:200])
+    pg.locator('[data-action="art-share"]').first.click(); pg.wait_for_timeout(200)
+    pg.click('dialog.share-sheet [data-x="all"]'); pg.wait_for_timeout(100)
+    check('Chia sẻ: nút Bỏ chọn hết → còn Chia sẻ link', pg.evaluate("document.querySelectorAll('dialog.share-sheet input[data-q]:checked').length") == 0 and 'Chia sẻ link' in pg.text_content('dialog.share-sheet [data-x="share"]'))
+    pg.click('dialog.share-sheet [data-x="copy"]'); pg.wait_for_timeout(300)
+    clip = pg.evaluate('navigator.clipboard.readText()')
+    check('Chia sẻ: Sao chép đưa đúng nội dung vào clipboard', clip == '— Record profit\n(bala · Substack)\nhttps://bala.substack.com/p/rp', clip)
+    pg.locator('[data-action="art-share"]').nth(1).click(); pg.wait_for_timeout(200)
+    check('Chia sẻ: bài chưa có đoạn hay vẫn chia sẻ được tiêu đề + link', pg.locator('dialog.share-sheet input[data-q]').count() == 0 and 'Khong doan' in pg.text_content('dialog.share-sheet .sh-preview'))
+    pg.click('dialog.share-sheet [data-x="cancel"]')
+    # Máy không có bảng Chia sẻ (laptop): chỉ còn Sao chép
+    pg.evaluate("delete Navigator.prototype.share; navigator.share = undefined;")
+    pg.locator('[data-action="art-share"]').first.click(); pg.wait_for_timeout(200)
+    check('Chia sẻ: không có bảng Chia sẻ thì Sao chép là nút chính', pg.locator('dialog.share-sheet [data-x="share"]').count() == 0 and 'primary' in pg.get_attribute('dialog.share-sheet [data-x="copy"]', 'class'))
+    ctx.close()
+
+
 GEM = {'prompts': []}
 
 
@@ -1332,6 +1382,7 @@ with sync_playwright() as p:
     test_smart(b)
     test_dna(b)
     test_substack_minutes(b)
+    test_share(b)
     test_recap(b)
     test_spread(b)
     test_crop(b)

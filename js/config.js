@@ -1,5 +1,5 @@
 export const CONFIG = {
-  version: '1.34.0',
+  version: '1.35.0',
   clientId: '878030336042-18q2nhn7ihp8i42galb3gljgtf45uib4.apps.googleusercontent.com',
   // Quyền bắt buộc để app chạy: đọc sách trên Drive + file ẩn đồng bộ.
   requiredScopes: [
