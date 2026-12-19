@@ -896,7 +896,8 @@ def test_cloud(b):
     pg.evaluate("R.tts.play()")
     pg.wait_for_timeout(200)
     check('Google: tạm dừng rồi nghe tiếp đúng chỗ', len(TTS['requests']) == n1 and pg.evaluate('R.tts.audio.currentTime') >= t1 and pg.evaluate('R.tts.playing'))
-    # Key bị từ chối: chuyển sang giọng của máy
+    # Key bị từ chối (đang bật màn hình): chuyển sang giọng của máy. Khi tắt màn hình thì dừng hẳn — xem test_v1351.
+    pg.evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })")
     pg.evaluate("R.tts.pause()")
     TTS['fail'] = 403
     pg.evaluate("window.__dur = 100000; R.tts.clips.clear(); R.tts.step(1)")
@@ -1362,6 +1363,88 @@ def test_recap(b):
     ctx.close()
 
 
+HIDE = "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))"
+SHOW = "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange'))"
+
+
+def test_v1351(b):
+    # ---- Khởi động: IndexedDB treo lần đầu thì tự thử lại, app vẫn mở ----
+    ctx = b.new_context(viewport={'width': 820, 'height': 1180}, service_workers='block')
+    ctx.add_init_script("(() => { const o = indexedDB.open.bind(indexedDB); let n = 0; indexedDB.open = (...a) => { n += 1; window.__idbOpens = n; if (n === 1) return {}; return o(...a); }; })()")
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'v1351-idb: {e}'))
+    pg.goto(f'{BASE}/index.html#/'); pg.wait_for_timeout(6500)
+    check('Khởi động: IndexedDB treo lần đầu thì tự mở lại, app vẫn hiện', pg.evaluate("window.__idbOpens") >= 2 and pg.evaluate("window.__booted === true") and pg.locator('.boot-fail').count() == 0, str(pg.evaluate("window.__idbOpens")))
+    ctx.close()
+    # ---- Khởi động: IndexedDB treo hẳn (vừa quay về từ Google) thì hiện thẻ Tải lại, không để màn trắng ----
+    ctx = b.new_context(viewport={'width': 820, 'height': 1180}, service_workers='block')
+    ctx.add_init_script("indexedDB.open = () => ({}); indexedDB.databases = () => new Promise(() => {});")
+    pg = ctx.new_page()
+    pg.goto(f'{BASE}/index.html#access_token=abc&state=1-2-3-4&expires_in=3599&scope=x'); pg.wait_for_timeout(11000)
+    txt = pg.inner_text('#app')
+    check('Khởi động: treo khi nhận kết quả đăng nhập → hiện thẻ "App chưa mở được" + bước đang dừng', 'App chưa mở được' in txt and 'nhận kết quả đăng nhập Google' in txt and pg.locator('[data-boot="reload"]').count() == 1, txt[:200])
+    pg.screenshot(path='/tmp/v1351_bootfail.png')
+    ctx.close()
+    # ---- Đăng nhập kiểu chuyển trang (iPad): hiện lớp "Đang mở trang đăng nhập Google…" trước khi rời app ----
+    ctx = b.new_context(viewport={'width': 820, 'height': 1180}, service_workers='block',
+                        user_agent='Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1')
+    ctx.route('https://accounts.google.com/**', lambda r: r.fulfill(status=200, content_type='text/html', body='<p>google</p>'))
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errs.append(f'v1351-auth: {e}'))
+    pg.goto(f'{BASE}/index.html#/'); pg.wait_for_timeout(1200)
+    seen = []
+    pg.expose_function('__seen', lambda t: seen.append(t))
+    pg.evaluate("new MutationObserver(() => { const o = document.querySelector('.auth-leaving'); if (o) window.__seen(o.textContent); }).observe(document.body, { childList: true })")
+    with pg.expect_navigation():
+        pg.evaluate("void import('/js/auth.js').then((m) => m.signIn())")
+    check('Đăng nhập (iPad): báo "Đang mở trang đăng nhập Google…" rồi chuyển sang Google', any('Đang mở trang đăng nhập Google' in x for x in seen) and 'accounts.google.com' in pg.url and 'redirect_uri=' in pg.url, f'{seen} {pg.url[:80]}')
+    ctx.close()
+    # ---- Giọng Google khi tắt màn hình: lỗi mạng tạm thời thì thử lại, không đổi sang giọng của máy ----
+    ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
+    ctx.add_init_script(FAKE_SPEECH)
+    flaky = {'n': 0}
+    def route_flaky(r):
+        if '/voices' not in r.request.url and flaky['n'] > 0:
+            flaky['n'] -= 1
+            return r.fulfill(status=500, content_type='application/json', body=json.dumps({'error': {'message': 'backend error'}}))
+        return tts_route(r)
+    ctx.route('https://texttospeech.googleapis.com/**', route_flaky)
+    pg = open_reader(ctx, 'pdf', '&cloud=1')
+    pg.evaluate("document.querySelector('.rd-tts-btn').click()"); pg.wait_for_timeout(1500)
+    pg.evaluate(HIDE)
+    pg.evaluate("R.tts.pause(); R.tts.clips.clear(); R.goTo(1)"); pg.wait_for_timeout(800)
+    flaky['n'] = 1
+    n0 = len(TTS['requests'])
+    pg.evaluate("R.tts.play()"); pg.wait_for_timeout(400)
+    hold = pg.evaluate("[!!R.tts.hold && !R.tts.hold.paused, R.tts.engine, R.tts.playing, R.tts.retries]")
+    pg.wait_for_timeout(2000)
+    st = pg.evaluate("[R.tts.engine, R.tts.playing, R.tts.retries, window.__spoken.length]")
+    check('Google (tắt màn hình): lỗi tạm thời thì giữ âm thanh im lặng chờ và thử lại', hold[0] and hold[1] == 'cloud' and hold[2] and hold[3] == 1 and st[0] == 'cloud' and st[1] and st[2] == 0 and st[3] == 0 and len(TTS['requests']) > n0, f'{hold} {st}')
+    check('Google: đang phát thật thì tắt âm thanh giữ chỗ', pg.evaluate("R.tts.hold.paused"))
+    # Lỗi cứng khi tắt màn hình: dừng (không đổi giọng máy), mở màn hình thì báo lý do + nút Nghe tiếp
+    pg.evaluate("R.tts.pause(); R.tts.clips.clear(); R.goTo(1)"); pg.wait_for_timeout(800)
+    TTS['fail'] = 403
+    pg.evaluate("R.tts.step(1); R.tts.play()"); pg.wait_for_timeout(800)
+    check('Google (tắt màn hình): key bị từ chối thì dừng hẳn, không chuyển giọng máy rồi im', pg.evaluate('R.tts.engine') == 'cloud' and not pg.evaluate('R.tts.playing') and len(pg.evaluate('window.__spoken')) == 0)
+    TTS['fail'] = None
+    pg.evaluate(SHOW); pg.wait_for_timeout(200)
+    t = pg.evaluate("document.querySelector('.toast.show')?.textContent || ''")
+    check('Google: mở màn hình thì báo lúc dừng, lý do và nút Nghe tiếp', 'Nghe sách đã dừng lúc' in t and 'API key' in t and 'Nghe tiếp' in t, t)
+    check('Google: lưu lý do dừng trên máy để chẩn đoán', 'API key' in (pg.evaluate("localStorage.getItem('ttsLastStop')") or ''))
+    pg.click('.toast-btn'); pg.wait_for_timeout(700)
+    check('Google: bấm Nghe tiếp thì nghe lại bằng giọng Google', pg.evaluate('R.tts.engine') == 'cloud' and pg.evaluate('R.tts.playing') and not pg.evaluate('R.tts.audio.paused'))
+    # Máy tự dừng âm thanh khi tắt màn hình (vd. tiết kiệm pin, ngắt tai nghe) → báo khi mở lại
+    pg.evaluate("R.tts.pause(); R.goTo(1)"); pg.wait_for_timeout(800)
+    pg.evaluate("window.__dur = 100000; R.tts.play()"); pg.wait_for_timeout(700)
+    pg.evaluate(HIDE)
+    pg.evaluate("R.tts.audio.pause()"); pg.wait_for_timeout(200)
+    pg.evaluate(SHOW); pg.wait_for_timeout(200)
+    t = pg.evaluate("document.querySelector('.toast.show')?.textContent || ''")
+    check('Google: máy tự dừng âm thanh lúc tắt màn hình thì báo khi mở lại', 'máy tạm dừng âm thanh' in t, t)
+    pg.close()
+    ctx.close()
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome_path(), args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     ctx = b.new_context(viewport={'width': 412, 'height': 860}, service_workers='block')
@@ -1389,6 +1472,7 @@ with sync_playwright() as p:
     test_sync(b)
     test_readlog(b)
     test_cloud(b)
+    test_v1351(b)
     b.close()
 srv.shutdown()
 

@@ -700,3 +700,10 @@ details.grp[open] > summary svg { transform: rotate(180deg); }
 .share-sheet .sh-label { margin: 6px 0 0; }
 .share-sheet .sh-preview { margin: 0; padding: 10px 12px; max-height: 22vh; overflow-y: auto; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 13px; line-height: 1.45; border-radius: 12px; background: color-mix(in srgb, currentColor 6%, transparent); }
 .share-sheet .sheet-actions { flex-wrap: wrap; }
+
+/* v1.35.1: thẻ báo khi app khởi động không được (boot-guard.js) */
+.boot-fail { max-width: 460px; margin: 18vh auto 0; padding: 24px; display: flex; flex-direction: column; gap: 10px; }
+.boot-fail h1 { margin: 0; font-size: 22px; }
+.boot-fail p { margin: 0; line-height: 1.5; }
+.boot-fail-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.auth-leaving { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text); font-size: 16px; font-weight: 600; }

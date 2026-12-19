@@ -29,7 +29,9 @@ import { scheduleExport, exportLog, currentLog, setAuto, ScopeError } from './re
 // ---------------- Khởi động ----------------
 async function boot() {
   // Vừa quay về từ trang đăng nhập Google (iPhone/iPad): lấy token và trả lại địa chỉ cũ trước khi dựng màn.
+  window.__bootStep = 'nhận kết quả đăng nhập Google';
   const authBack = await auth.handleRedirect().catch(() => ({ ok: false, message: 'Đăng nhập không thành công' }));
+  window.__bootStep = 'đọc dữ liệu trên máy';
   loadWall();
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -86,7 +88,9 @@ async function boot() {
   });
 
   const shared = readShareParams();
+  window.__bootStep = 'dựng màn hình';
   route();
+  window.__booted = true;
   if (shared) openArticleEditor(shared);
   if (authBack) toast(authBack.ok ? 'Đã kết nối Google Drive' : authBack.message);
   await refresh();
@@ -570,6 +574,6 @@ async function onChange(e) {
   runPolicy();
 }
 
-boot();
+boot().catch((e) => { console.error(e); window.__bootFail?.(e?.message || String(e)); });
 
 export { boot, notifyUpdate, refresh, handleErr, reloadFromDb, signIn, T, sessStart, sessTick, sessActivity, sessListen, sessPage, sessFlush, requestWake, releaseWake, deviceName, dailyMinutes, streakInfo, route, renderView, onClick, onInput, onChange };

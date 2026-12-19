@@ -49,6 +49,13 @@ async function signInRedirect(first) {
     state,
   });
   if (first) q.set('prompt', 'consent');
+  // Báo rõ đang chuyển trang (Safari có lúc mất vài giây mới sang được trang Google).
+  const ov = document.createElement('div');
+  ov.className = 'auth-leaving';
+  ov.setAttribute('role', 'status');
+  ov.textContent = 'Đang mở trang đăng nhập Google…';
+  document.body.appendChild(ov);
+  window.addEventListener('pageshow', () => ov.remove(), { once: true }); // bấm quay lại từ trang Google
   location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${q}`);
   return new Promise(() => {}); // trang sẽ chuyển đi
 }

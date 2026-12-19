@@ -36,6 +36,26 @@ const END_PUNCT = /[.!?…:;]["”’»)\]]*$/;
 export const ttsSupported = () => typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
 export const fmtRate = (r) => `${r.toFixed(1).replace('.', ',')}×`;
 const clampRate = (r) => Math.round(Math.min(RATE_MAX, Math.max(RATE_MIN, Number(r) || 1)) * 10) / 10;
+// v1.35.1: giọng Google gặp lỗi mạng tạm thời khi đang tắt màn hình thì thử lại (sau 2, 5, 10 giây) thay vì đổi sang giọng của máy
+// (giọng của máy không đọc được khi tắt màn hình nên trước đây sẽ im luôn).
+const CLOUD_RETRY_MS = [2000, 5000, 10000];
+
+// Một giây im lặng (WAV) phát lặp trong lúc chờ tạo/tải đoạn âm thanh kế tiếp, để Android vẫn coi app đang phát
+// (giữ thông báo phát nhạc, máy không dừng app chạy nền giữa hai đoạn).
+let silentUrl = null;
+function silentWav() {
+  if (silentUrl) return silentUrl;
+  const sr = 8000;
+  const n = sr;
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, t) => { for (let i = 0; i < t.length; i += 1) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true);
+  v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+  silentUrl = URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' }));
+  return silentUrl;
+}
+const hhmm = (t) => new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
 // ---------- Ngôn ngữ & giọng đọc ----------
 const VI_CHARS = /[ăâđêôơưàáạảãằắặẳẵầấậẩẫèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/giu;
@@ -247,6 +267,8 @@ export class Listener {
     this.clips = new Map(); // bộ nhớ đệm âm thanh giọng Google: khoá -> Promise<{ url, marks }>
     this.clip = null; // đoạn âm thanh đang phát: { url, marks, start, end, tok, cur }
     this.fast = true; // đoạn đầu sau một thao tác của người dùng thì ngắn cho nhanh có tiếng
+    this.retries = 0; // số lần thử lại giọng Google liên tiếp (lỗi mạng tạm thời)
+    this.stopNote = null; // lý do dừng khi đang tắt màn hình: { reason, at } — báo lại khi mở màn hình
     this.build();
   }
 
@@ -297,6 +319,7 @@ export class Listener {
     this.rateInput.addEventListener('input', () => this.setRate(Number(this.rateInput.value), { live: true }));
     this.rateInput.addEventListener('change', () => this.setRate(Number(this.rateInput.value)));
     this.onVis = () => {
+      if (document.visibilityState === 'visible' && this.reportStop()) return;
       if (this.engine === 'cloud') {
         // Giọng Google phát tiếp khi tắt màn hình; mở màn hình lên thì tô lại câu đang đọc.
         if (document.visibilityState === 'visible' && this.chunk?.sentences[this.idx]) this.r.ttsShow(this.chunk.sentences[this.idx]);
@@ -305,7 +328,7 @@ export class Listener {
       if (document.visibilityState === 'hidden' && this.playing) { this.pause(); this.pausedByHide = true; }
       else if (document.visibilityState === 'visible' && this.pausedByHide) {
         this.pausedByHide = false;
-        toast('Đã tạm dừng khi màn hình tắt. Bấm ▶ để nghe tiếp.');
+        toast('Đã tạm dừng khi màn hình tắt (giọng của máy cần bật màn hình). Bấm ▶ để nghe tiếp.');
       }
     };
     document.addEventListener('visibilitychange', this.onVis);
@@ -398,6 +421,7 @@ export class Listener {
     this.r.root.classList.remove('tts-on');
     this.r.root.querySelector('.rd-tts-btn')?.setAttribute('aria-pressed', 'false');
     if (this.audio) { this.audio.removeAttribute('src'); this.audio.load(); }
+    this.holdOff();
     this.clearMedia();
   }
 
@@ -411,6 +435,7 @@ export class Listener {
   }
 
   setPlaying(on) {
+    if (!on) { clearTimeout(this.retryT); this.holdOff(); }
     if (this.playing === on) { this.renderBar(); this.updateMedia(); return; }
     this.playing = on;
     this.o.onListen?.(on, this.engine);
@@ -461,6 +486,7 @@ export class Listener {
 
   async nextChunk() {
     if (this.busy) return;
+    this.holdOn();
     const tok = ++this.tok;
     this.busy = true;
     this.busyTok = tok;
@@ -566,6 +592,8 @@ export class Listener {
   }
 
   pause() {
+    clearTimeout(this.retryT);
+    this.holdOff();
     if (this.engine === 'cloud' && this.clip) {
       this.ownPause = true;
       this.audio?.pause();
@@ -730,7 +758,11 @@ export class Listener {
     // Hệ thống tự dừng (rút tai nghe, có cuộc gọi, app khác phát nhạc) -> cập nhật nút.
     a.addEventListener('pause', () => {
       if (this.ownPause || a.ended || this.engine !== 'cloud') { this.ownPause = false; return; }
-      if (this.playing) this.setPlaying(false);
+      if (this.playing) {
+        if (document.visibilityState === 'hidden') this.noteStop('máy tạm dừng âm thanh (ngắt tai nghe/Bluetooth, có cuộc gọi hoặc app khác phát nhạc)');
+        this.holdOff();
+        this.setPlaying(false);
+      }
     });
     a.addEventListener('play', () => { if (this.engine === 'cloud' && this.clip && !this.playing) this.setPlaying(true); });
     this.audio = a;
@@ -776,8 +808,10 @@ export class Listener {
     this.fast = false;
     const tok = ++this.tok;
     let c;
+    this.holdOn();
     try { c = await this.getClip(ch.lang || 'vi', texts.slice(start, end)); } catch (e) { if (tok === this.tok) this.cloudFailed(e); return; }
     if (tok !== this.tok || !this.active || !this.playing || this.chunk !== ch) return;
+    this.retries = 0;
     this.clip = { url: c.url, marks: c.marks, start, end, tok, cur: -1 };
     const a = this.ensureAudio();
     this.ownPause = false;
@@ -785,9 +819,10 @@ export class Listener {
     a.defaultPlaybackRate = this.rate;
     a.playbackRate = this.rate;
     try { await a.play(); } catch (e) {
-      if (tok === this.tok) this.cloudFailed(new CloudError('other', 'Không phát được âm thanh'));
+      if (tok === this.tok) this.cloudFailed(new CloudError(e?.name === 'NotAllowedError' ? 'blocked' : 'other', 'Không phát được âm thanh'));
       return;
     }
+    this.holdOff();
     if (tok !== this.tok) return;
     this.updateMedia();
     this.onClipTime();
@@ -799,6 +834,7 @@ export class Listener {
     const c = this.clip;
     if (!c || c.tok !== this.tok || !this.audio) return;
     const t = this.audio.currentTime + 0.05;
+    this.lastSound = Date.now();
     let k = 0;
     while (k + 1 < c.marks.length && c.marks[k + 1] <= t) k += 1;
     const i = c.start + k;
@@ -838,10 +874,37 @@ export class Listener {
 
   cloudFailed(e) {
     const kind = e?.kind || 'other';
+    // Lỗi tạm thời (mạng chập chờn, Google trả lỗi lạ): thử lại vài lần, vẫn giữ giọng Google.
+    if ((kind === 'offline' || kind === 'other') && this.retries < CLOUD_RETRY_MS.length && this.active && this.playing) {
+      const wait = CLOUD_RETRY_MS[this.retries];
+      this.retries += 1;
+      this.holdOn();
+      clearTimeout(this.retryT);
+      const tok = this.tok;
+      this.retryT = setTimeout(() => {
+        if (tok !== this.tok || !this.active || !this.playing || this.engine !== 'cloud') return;
+        this.clip = null;
+        this.speakCurrent();
+      }, wait);
+      return;
+    }
+    this.retries = 0;
+    this.holdOff();
+    // Đang tắt màn hình: giọng của máy không đọc được khi tắt màn hình → dừng hẳn và báo lại lý do khi mở màn hình,
+    // không đổi sang giọng của máy (đổi thì lần sau vẫn im). Mở màn hình bấm ▶ là nghe tiếp bằng giọng Google.
+    if (document.visibilityState === 'hidden') {
+      const why = { offline: 'mất mạng', auth: 'Google từ chối API key giọng đọc', quota: e?.message || 'giọng Google bị giới hạn', blocked: 'máy không cho phát âm thanh khi tắt màn hình' }[kind]
+        || `giọng Google lỗi (${e?.message || 'không rõ'})`;
+      this.noteStop(why);
+      this.clip = null;
+      this.setPlaying(false);
+      return;
+    }
     const msg = {
       offline: 'Mất mạng: chuyển sang giọng của máy (cần bật màn hình).',
       auth: 'Google từ chối API key giọng đọc. Tạm dùng giọng của máy; kiểm tra key trong Cài đặt.',
       quota: `${e?.message || 'Giọng Google bị giới hạn'}. Tạm dùng giọng của máy (cần bật màn hình).`,
+      blocked: 'Máy không cho phát âm thanh giọng Google. Tạm dùng giọng của máy (cần bật màn hình).',
     }[kind] || `Giọng Google lỗi (${e?.message || 'không rõ'}). Tạm dùng giọng của máy (cần bật màn hình).`;
     toast(msg);
     this.engine = 'device';
@@ -850,6 +913,52 @@ export class Listener {
     if (!ttsSupported()) { this.setPlaying(false); return; }
     this.o.onListen?.(this.playing, 'device');
     if (this.playing) this.speakCurrent();
+  }
+
+  // Âm thanh im lặng giữ chỗ trong lúc chờ đoạn kế tiếp (chỉ giọng Google).
+  holdOn() {
+    if (this.engine !== 'cloud' || !this.playing || !this.active) return;
+    if (!this.hold) {
+      const h = new Audio();
+      h.loop = true;
+      h.preload = 'auto';
+      h.src = silentWav();
+      this.hold = h;
+    }
+    if (this.hold.paused) this.hold.play().catch(() => {});
+  }
+
+  holdOff() {
+    if (this.hold && !this.hold.paused) { try { this.hold.pause(); } catch { /* bỏ qua */ } }
+  }
+
+  // Ghi lý do dừng khi đang tắt màn hình (lưu trên máy để chẩn đoán), báo lại khi mở màn hình.
+  noteStop(reason) {
+    this.stopNote = { reason, at: Date.now() };
+    try { localStorage.setItem('ttsLastStop', JSON.stringify(this.stopNote)); } catch { /* bỏ qua */ }
+  }
+
+  // Mở màn hình lên: có lý do dừng thì báo; còn "đang nghe" mà âm thanh đứng im quá 60 giây
+  // thì nhiều khả năng máy đã dừng app chạy nền (tiết kiệm pin). Trả về true nếu đã báo.
+  reportStop() {
+    if (!this.active) return false;
+    let note = this.stopNote;
+    this.stopNote = null;
+    const a = this.audio;
+    const stuck = !note && this.engine === 'cloud' && this.playing && a && (a.paused || a.ended) && !this.busy
+      && this.lastSound && Date.now() - this.lastSound > 60000;
+    if (stuck) {
+      note = { reason: 'máy đã dừng app chạy nền (chế độ tiết kiệm pin)', at: this.lastSound };
+      try { localStorage.setItem('ttsLastStop', JSON.stringify(note)); } catch { /* bỏ qua */ }
+      this.stopSpeech();
+      this.holdOff();
+      this.setPlaying(false);
+    }
+    if (!note) return false;
+    if (this.chunk?.sentences[this.idx]) { try { this.r.ttsShow(this.chunk.sentences[this.idx]); } catch { /* bỏ qua */ } }
+    const tip = stuck ? ' Đặt pin của app/Chrome về "Không hạn chế" để nghe được lâu.' : '';
+    toast(`Nghe sách đã dừng lúc ${hhmm(note.at)}: ${note.reason}.${tip}`, { label: 'Nghe tiếp', fn: () => this.play() });
+    return true;
   }
 
   // Nút trên màn hình khoá / thanh thông báo (chỉ khi dùng giọng Google).
